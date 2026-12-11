@@ -504,7 +504,7 @@ export function SignInScreen({
 
           <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
             {/* Heading (Single Logo on md+, clean title only on mobile since header already has crest) */}
-            <div className="flex items-center gap-3.5">
+            <div className="flex flex-col items-center text-center lg:flex-row lg:items-center lg:text-left gap-2.5 lg:gap-3.5">
               <img
                 src={SCHOOL_LOGO_URL}
                 alt="ตราโรงเรียนธรรมโฆสิต"
@@ -714,26 +714,12 @@ export function SignInScreen({
               ) : (
                 <form onSubmit={handlePasswordSubmit} className="space-y-4">
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label
-                        htmlFor="login-username"
-                        className="block text-xs font-semibold text-slate-700"
-                      >
-                        ชื่อผู้ใช้งาน (Username)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLocalError(null);
-                          onClearError?.();
-                          setUsername('admin');
-                          setPassword('admin@1234');
-                        }}
-                        className="text-[11px] font-medium text-slate-400 hover:text-[#0F3D5E] hover:underline cursor-pointer"
-                      >
-                        เติม Admin (admin / admin@1234)
-                      </button>
-                    </div>
+                    <label
+                      htmlFor="login-username"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      ชื่อผู้ใช้งาน (Username)
+                    </label>
                     <div className="relative">
                       <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
