@@ -128,6 +128,7 @@ import { ExecutiveDashboardView } from './components/ExecutiveDashboardView';
 import { MonthlyPdfReportView } from './components/MonthlyPdfReportView';
 import { StudentsManageView } from './components/StudentsManageView';
 import { BehaviorManageView } from './components/BehaviorManageView';
+import { TeacherStatsView } from './components/TeacherStatsView';
 import { AdminAccessControlView } from './components/AdminAccessControlView';
 import { StudentAttendanceModal } from './components/StudentAttendanceModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
@@ -135,6 +136,7 @@ import {
   MenuDrawerBannerGraphic,
   MobileCanvasLineArtBackdrop,
   PastelEffectTone,
+  TeacherMobilePhotoHeader,
   TopCornerPastelSavingEffect,
 } from './components/MobileGraphics';
 
@@ -148,6 +150,7 @@ type ActiveTab =
   | 'students'
   | 'academic_setup'
   | 'behavior'
+  | 'teacher_stats'
   | 'admin_users';
 
 type NavGroupId = 'daily' | 'reports' | 'manage';
@@ -194,7 +197,7 @@ const NAV_ITEMS: Array<{
   {
     id: 'truancy_monitor',
     label: 'ติดตามขาดคาบ / หนีเรียน',
-    shortLabel: 'ขาดคาบ',
+    shortLabel: 'ติดตาม',
     icon: ShieldAlert,
     group: 'daily',
     roles: ['admin', 'advisor', 'subject_teacher', 'student_affairs', 'executive'],
@@ -206,6 +209,14 @@ const NAV_ITEMS: Array<{
     icon: Award,
     group: 'daily',
     roles: ['admin', 'student_affairs', 'executive'],
+  },
+  {
+    id: 'teacher_stats',
+    label: 'สถิติการมาเรียน',
+    shortLabel: 'สถิติ',
+    icon: BarChart3,
+    group: 'reports',
+    roles: ['advisor', 'subject_teacher'],
   },
   // 2. ภาพรวม & รายงานสรุป (แดชบอร์ดภาพรวม -> รายงาน PDF สิ้นเดือน -> ปพ.5 เกณฑ์ 80%)
   {
@@ -324,9 +335,21 @@ function AttendanceAppContent() {
   const [isGlobalSaving, setIsGlobalSaving] = useState(false);
   const [globalSavingTone, setGlobalSavingTone] = useState<PastelEffectTone>('rose');
   const [globalSavingLabel, setGlobalSavingLabel] = useState<string | undefined>(undefined);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
   const savingCountRef = useRef(0);
   const saveStartedAtRef = useRef(0);
   const hideSaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const update = () => setIsDesktopViewport(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -566,25 +589,19 @@ function AttendanceAppContent() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorIndicators')
     );
 
-    const shouldLoadBehaviorRecords = userProfile.role !== 'advisor' && userProfile.role !== 'subject_teacher';
-    let unsubBehaviorRecords: (() => void) | undefined;
-    if (shouldLoadBehaviorRecords) {
-      const behaviorRecordsQ = query(
-        collection(db, 'behaviorRecords'),
-        where('schoolId', '==', SCHOOL_ID)
-      );
-      unsubBehaviorRecords = onSnapshot(
-        behaviorRecordsQ,
-        (snap) => {
-          setBehaviorRecords(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BehaviorRecord, 'id'>) }))
-          );
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorRecords')
-      );
-    } else {
-      setBehaviorRecords([]);
-    }
+    const behaviorRecordsQ = query(
+      collection(db, 'behaviorRecords'),
+      where('schoolId', '==', SCHOOL_ID)
+    );
+    const unsubBehaviorRecords = onSnapshot(
+      behaviorRecordsQ,
+      (snap) => {
+        setBehaviorRecords(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BehaviorRecord, 'id'>) }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorRecords')
+    );
 
     const periodConfigsQ = query(
       collection(db, 'periodConfigs'),
@@ -869,6 +886,35 @@ function AttendanceAppContent() {
     return behaviorRecords.filter((r) => homeroomFilter.includes(r.classroom));
   }, [behaviorRecords, homeroomFilter]);
 
+  const behaviorStudentsForUser = useMemo(() => {
+    if (!isTeacherRole) return visibleStudents;
+    const map = new Map<string, Student>();
+    for (const s of visibleStudents) map.set(s.id, s);
+    for (const s of teacherStudents) map.set(s.id, s);
+    return Array.from(map.values());
+  }, [isTeacherRole, visibleStudents, teacherStudents]);
+
+  const behaviorClassroomsForUser = useMemo(() => {
+    if (!isTeacherRole) return visibleClassrooms;
+    const roomSet = new Set<string>([...visibleClassrooms, ...teacherClassrooms]);
+    return activeClassrooms.filter((r) => roomSet.has(r));
+  }, [isTeacherRole, visibleClassrooms, teacherClassrooms, activeClassrooms]);
+
+  const behaviorRecordsForUser = useMemo(() => {
+    if (!isTeacherRole) return visibleBehaviorRecords;
+    const stuIds = new Set(behaviorStudentsForUser.map((s) => s.id));
+    const roomSet = new Set(behaviorClassroomsForUser);
+    return behaviorRecords.filter(
+      (r) => stuIds.has(r.studentId) || roomSet.has(r.classroom)
+    );
+  }, [
+    isTeacherRole,
+    visibleBehaviorRecords,
+    behaviorStudentsForUser,
+    behaviorClassroomsForUser,
+    behaviorRecords,
+  ]);
+
   const dayRecords = useMemo(
     () => allRecords.filter((r) => r.dateKey === selectedDate),
     [allRecords, selectedDate]
@@ -905,7 +951,7 @@ function AttendanceAppContent() {
     return students.filter((s) => seedIds.has(s.id)).length;
   }, [students]);
 
-  const allowedNavItems = useMemo(() => {
+  const desktopNavItems = useMemo(() => {
     if (!userProfile) return [];
     if (userProfile.role === 'advisor' || userProfile.role === 'subject_teacher') {
       const canFallbackRollcall =
@@ -914,6 +960,7 @@ function AttendanceAppContent() {
         !hasHomeroomScope && !hasTeachingScope && userProfile.role === 'subject_teacher';
       return NAV_ITEMS.filter((item) => {
         if (!item.roles.includes(userProfile.role)) return false;
+        if (item.id === 'behavior' || item.id === 'teacher_stats') return false;
         if (item.id === 'rollcall') return hasHomeroomScope || canFallbackRollcall;
         if (item.id === 'truancy_monitor' || item.id === 'reports') {
           return hasHomeroomScope;
@@ -933,16 +980,49 @@ function AttendanceAppContent() {
     return NAV_ITEMS.filter((item) => item.roles.includes(userProfile.role));
   }, [userProfile, hasHomeroomScope, hasTeachingScope]);
 
-  // Keep activeTab valid whenever role or assigned scope changes
+  const mobileNavItems = useMemo(() => {
+    if (!userProfile) return [];
+    if (userProfile.role === 'advisor' || userProfile.role === 'subject_teacher') {
+      const canFallbackRollcall =
+        !hasHomeroomScope && !hasTeachingScope && userProfile.role === 'advisor';
+      const canFallbackClassRollcall =
+        !hasHomeroomScope && !hasTeachingScope && userProfile.role === 'subject_teacher';
+      return NAV_ITEMS.filter((item) => {
+        if (!item.roles.includes(userProfile.role)) return false;
+        if (item.id === 'reports' || item.id === 'subject_reports' || item.id === 'behavior') {
+          return false;
+        }
+        if (item.id === 'rollcall') return hasHomeroomScope || canFallbackRollcall;
+        if (item.id === 'truancy_monitor') return hasHomeroomScope;
+        if (item.id === 'class_rollcall') return hasTeachingScope || canFallbackClassRollcall;
+        if (item.id === 'teacher_stats') return true;
+        return true;
+      });
+    }
+    return desktopNavItems;
+  }, [userProfile, hasHomeroomScope, hasTeachingScope, desktopNavItems]);
+
+  const allowedNavItems = isDesktopViewport ? desktopNavItems : mobileNavItems;
+
+  // Keep activeTab valid whenever role, viewport, or assigned scope changes
   useEffect(() => {
     if (!userProfile) return;
     if ((userProfile.role === 'advisor' || userProfile.role === 'subject_teacher') && dataLoading) {
       return;
     }
     if (!allowedNavItems.some((item) => item.id === activeTab)) {
+      if (
+        !isDesktopViewport &&
+        (userProfile.role === 'advisor' || userProfile.role === 'subject_teacher') &&
+        (activeTab === 'reports' || activeTab === 'subject_reports' || activeTab === 'behavior') &&
+        allowedNavItems.some((item) => item.id === 'teacher_stats')
+      ) {
+        setActiveTab('teacher_stats');
+        return;
+      }
       setActiveTab(allowedNavItems[0]?.id || getDefaultTabForProfile(userProfile));
     }
-  }, [userProfile, allowedNavItems, activeTab, dataLoading]);
+  }, [userProfile, allowedNavItems, activeTab, dataLoading, isDesktopViewport]);
 
   const handlePasswordSignIn = async (usernameInput: string, password: string) => {
     setAuthError(null);
@@ -1161,7 +1241,7 @@ function AttendanceAppContent() {
 
         <nav className="flex-1 p-3 space-y-3 overflow-y-auto" aria-label="เมนูหลัก">
           {NAV_GROUP_ORDER.map((groupId) => {
-            const groupItems = allowedNavItems.filter((item) => item.group === groupId);
+            const groupItems = desktopNavItems.filter((item) => item.group === groupId);
             if (groupItems.length === 0) return null;
             return (
               <div key={groupId} className="space-y-1">
@@ -1252,8 +1332,34 @@ function AttendanceAppContent() {
         {/* Subtle Colorful Line-Art Backdrop on Phone & Tablet (< lg) */}
         <MobileCanvasLineArtBackdrop />
 
-        {/* Top Bar (Strict 1-row contract) */}
-        <header className="no-print sticky top-0 z-30 bg-white/98 lg:bg-white/95 lg:backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-4 relative">
+        {/* Scenic Photo Header for Teachers on Phone & Tablet (< lg) */}
+        {isTeacherRole && (
+          <TeacherMobilePhotoHeader
+            displayName={userProfile.displayName}
+            roleLabel={roleMeta.shortLabel}
+            scopeSummary={[
+              userProfile.assignedRooms.length > 0
+                ? `ห้อง ${userProfile.assignedRooms.join(', ')}`
+                : '',
+              teacherSubjectCodesSummary ? `วิชา ${teacherSubjectCodesSummary}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            currentNavLabel={currentNav?.label || SCHOOL_NAME}
+            selectedDate={selectedDate}
+            maxDate={getTodayDateKey()}
+            onDateChange={setSelectedDate}
+            onChangePassword={openChangePasswordModal}
+            onSignOut={handleSignOutClick}
+          />
+        )}
+
+        {/* Top Bar (Strict 1-row contract; hidden on < lg when teacher photo header is active) */}
+        <header
+          className={`no-print sticky top-0 z-30 bg-white/98 lg:bg-white/95 lg:backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 h-16 ${
+            isTeacherRole ? 'hidden lg:flex' : 'flex'
+          } items-center justify-between gap-4 relative`}
+        >
           <div
             aria-hidden="true"
             className="lg:hidden absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#0F3D5E] via-emerald-500 to-amber-400"
@@ -1457,7 +1563,7 @@ function AttendanceAppContent() {
             (userProfile.role === 'admin' ||
               userProfile.role === 'student_affairs' ||
               userProfile.role === 'executive' ||
-              (isTeacherRole && hasHomeroomScope)) && (
+              (isDesktopViewport && isTeacherRole && hasHomeroomScope)) && (
               <MonthlyPdfReportView
                 students={visibleStudents}
                 attendanceDays={attendanceDays}
@@ -1607,7 +1713,7 @@ function AttendanceAppContent() {
             (userProfile.role === 'admin' ||
               userProfile.role === 'student_affairs' ||
               userProfile.role === 'executive' ||
-              (isTeacherRole && (hasTeachingScope || hasHomeroomScope))) && (
+              (isDesktopViewport && isTeacherRole && (hasTeachingScope || hasHomeroomScope))) && (
               <SubjectReport80View
                 students={
                   isTeacherRole
@@ -1768,23 +1874,25 @@ function AttendanceAppContent() {
               userProfile.role === 'executive') && (
               <BehaviorManageView
               currentUserProfile={userProfile}
-              students={visibleStudents}
-              classrooms={visibleClassrooms}
+              students={behaviorStudentsForUser}
+              classrooms={behaviorClassroomsForUser}
               indicators={behaviorIndicators}
-              records={visibleBehaviorRecords}
+              records={behaviorRecordsForUser}
               selectedDate={selectedDate}
               semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
               baseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
               loading={dataLoading}
               onSelectStudent={setSelectedStudentModal}
               onRecordBehaviors={(params) =>
-                withSavingIndicator(() =>
-                  recordStudentBehaviors({
-                    user,
-                    actorName: userProfile.displayName,
-                    actorRole: userProfile.role,
-                    ...params,
-                  })
+                withSavingIndicator(
+                  () =>
+                    recordStudentBehaviors({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    }),
+                  params.indicator.type === 'merit' ? 'present' : 'absent'
                 )
               }
               onDeleteRecord={(record) =>
@@ -1850,6 +1958,27 @@ function AttendanceAppContent() {
                       )
                   : undefined
               }
+            />
+          )}
+
+          {activeTab === 'teacher_stats' && isTeacherRole && (
+            <TeacherStatsView
+              selectedDate={selectedDate}
+              currentUserProfile={userProfile}
+              students={behaviorStudentsForUser}
+              classrooms={behaviorClassroomsForUser}
+              attendanceDays={attendanceDays}
+              allRecords={allRecords}
+              subjects={hasTeachingScope ? teacherSubjects : subjects}
+              sessions={hasTeachingScope ? teacherSessions : classSessions}
+              classRecords={hasTeachingScope ? teacherClassRecords : classRecords}
+              behaviorRecords={behaviorRecordsForUser}
+              semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+              baseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
+              hasHomeroomScope={Boolean(homeroomFilter && homeroomFilter.length > 0)}
+              hasTeachingScope={Boolean(teacherAssignedSubjectIds && teacherAssignedSubjectIds.size > 0)}
+              loading={dataLoading}
+              onSelectStudent={setSelectedStudentModal}
             />
           )}
 
@@ -1940,12 +2069,12 @@ function AttendanceAppContent() {
       <nav
         aria-label="แถบนำทางด้านล่าง"
         className={`no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/98 border-t border-slate-200 h-16 grid ${
-          allowedNavItems.length > 5
+          mobileNavItems.length > 5
             ? 'grid-cols-5'
-            : MOBILE_GRID_COLS[allowedNavItems.length] || 'grid-cols-5'
+            : MOBILE_GRID_COLS[mobileNavItems.length] || 'grid-cols-5'
         }`}
       >
-        {(allowedNavItems.length > 5 ? allowedNavItems.slice(0, 4) : allowedNavItems).map((item) => {
+        {(mobileNavItems.length > 5 ? mobileNavItems.slice(0, 4) : mobileNavItems).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           const badgeCount =
@@ -1985,17 +2114,17 @@ function AttendanceAppContent() {
           );
         })}
 
-        {allowedNavItems.length > 5 && (
+        {mobileNavItems.length > 5 && (
           <button
             type="button"
             onClick={() => setShowMobileMenuDrawer((v) => !v)}
             className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors cursor-pointer ${
-              showMobileMenuDrawer || allowedNavItems.slice(4).some((i) => i.id === activeTab)
+              showMobileMenuDrawer || mobileNavItems.slice(4).some((i) => i.id === activeTab)
                 ? 'text-[#0F3D5E] font-semibold'
                 : 'text-slate-500 font-medium hover:text-slate-800'
             }`}
           >
-            {(showMobileMenuDrawer || allowedNavItems.slice(4).some((i) => i.id === activeTab)) && (
+            {(showMobileMenuDrawer || mobileNavItems.slice(4).some((i) => i.id === activeTab)) && (
               <span
                 aria-hidden="true"
                 className="absolute top-0 w-8 h-0.5 rounded-full bg-[#0F3D5E]"
@@ -2003,7 +2132,7 @@ function AttendanceAppContent() {
             )}
             <span
               className={`w-9 h-7 rounded-xl flex items-center justify-center transition-colors ${
-                showMobileMenuDrawer || allowedNavItems.slice(4).some((i) => i.id === activeTab)
+                showMobileMenuDrawer || mobileNavItems.slice(4).some((i) => i.id === activeTab)
                   ? 'bg-[#0F3D5E]/10 text-[#0F3D5E]'
                   : ''
               }`}
@@ -2017,7 +2146,7 @@ function AttendanceAppContent() {
 
       {/* Mobile / Portrait Tablet Overflow Menu Drawer */}
       <AnimatePresence>
-        {showMobileMenuDrawer && allowedNavItems.length > 5 && (
+        {showMobileMenuDrawer && mobileNavItems.length > 5 && (
           <motion.div
             initial={prefersReducedMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -2070,7 +2199,7 @@ function AttendanceAppContent() {
 
               <div className="p-5 space-y-4">
                 {NAV_GROUP_ORDER.map((groupId) => {
-                  const groupItems = allowedNavItems.filter((item) => item.group === groupId);
+                  const groupItems = mobileNavItems.filter((item) => item.group === groupId);
                   if (groupItems.length === 0) return null;
                   return (
                     <div key={groupId} className="space-y-2">
@@ -2144,7 +2273,7 @@ function AttendanceAppContent() {
         student={selectedStudentModal}
         attendanceDays={attendanceDays}
         allRecords={allRecords}
-        behaviorRecords={visibleBehaviorRecords}
+        behaviorRecords={behaviorRecordsForUser}
         behaviorBaseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
         semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
         onClose={() => setSelectedStudentModal(null)}

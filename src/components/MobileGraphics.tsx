@@ -1,7 +1,8 @@
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Calendar, KeyRound, LogOut, User } from 'lucide-react';
 import schoolCourtyardImg from '../assets/images/school_courtyard_1794552101083.jpg';
-import { SCHOOL_LOGO_URL } from '../types/attendance';
+import { SCHOOL_LOCATION, SCHOOL_LOGO_URL, SCHOOL_NAME } from '../types/attendance';
 
 /**
  * Subtle colorful watercolor glow & crisp architectural/botanical line-art backdrop
@@ -1049,5 +1050,221 @@ export function TopCornerPastelSavingEffect({
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/**
+ * Scenic School Courtyard Photo Header for Teachers on Phone & Tablet (< lg)
+ * Mirrors the visual style of the login header while displaying user name and quick controls
+ */
+export function TeacherMobilePhotoHeader({
+  displayName,
+  roleLabel,
+  scopeSummary,
+  currentNavLabel,
+  selectedDate,
+  maxDate,
+  onDateChange,
+  onChangePassword,
+  onSignOut,
+}: {
+  displayName: string;
+  roleLabel: string;
+  scopeSummary?: string;
+  currentNavLabel: string;
+  selectedDate: string;
+  maxDate: string;
+  onDateChange: (nextDate: string) => void;
+  onChangePassword: () => void;
+  onSignOut: () => void;
+}) {
+  return (
+    <div className="no-print lg:hidden relative z-20">
+      {/* Top Photo Banner */}
+      <div className="relative overflow-hidden bg-[#0F3D5E] text-white px-4 sm:px-6 pt-4 pb-8">
+        <img
+          src={schoolCourtyardImg}
+          alt="ลานเสาธงโรงเรียนธรรมโฆสิต อำเภอนาหม่อม จังหวัดสงขลา"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover object-center scale-105"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#071E30]/92 via-[#0F3D5E]/72 to-[#0B324D]/42" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#082135]/78 via-transparent to-[#082135]/28" />
+
+        <div className="relative z-10 space-y-3">
+          {/* Row 1: School Crest + Title + Flagpole/Checklist Graphic Box */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={SCHOOL_LOGO_URL}
+                alt="ตราประจำโรงเรียนธรรมโฆสิต"
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-contain bg-white p-0.5 shadow-md ring-2 ring-white/30 shrink-0"
+              />
+              <div className="min-w-0 drop-shadow-sm">
+                <p className="text-base sm:text-lg font-bold leading-snug truncate">
+                  {SCHOOL_NAME}
+                </p>
+                <p className="text-[11px] sm:text-xs text-sky-100/90 truncate">
+                  {SCHOOL_LOCATION}
+                </p>
+                <p className="text-[11px] sm:text-xs text-amber-200 font-medium mt-0.5">
+                  ระบบเช็คชื่อนักเรียนออนไลน์
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-900/35 border border-white/15 p-1 shadow-inner shrink-0">
+              <svg
+                viewBox="0 0 220 120"
+                className="w-24 h-[68px] sm:w-28 sm:h-20 shrink-0"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="tmHeaderSkyGlow" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.24" />
+                    <stop offset="100%" stopColor="#34D399" stopOpacity="0.12" />
+                  </linearGradient>
+                  <linearGradient id="tmHeaderCardGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
+                    <stop offset="100%" stopColor="#F1F5F9" stopOpacity="0.95" />
+                  </linearGradient>
+                </defs>
+                <circle cx="116" cy="60" r="52" fill="url(#tmHeaderSkyGlow)" />
+                <circle cx="174" cy="28" r="11" fill="#FDE047" fillOpacity="0.9" />
+                <circle cx="174" cy="28" r="17" fill="#FDE047" fillOpacity="0.2" />
+                <g transform="translate(22, 54)" opacity="0.9">
+                  <rect
+                    x="8"
+                    y="20"
+                    width="84"
+                    height="28"
+                    rx="3"
+                    fill="rgba(255,255,255,0.16)"
+                    stroke="rgba(255,255,255,0.35)"
+                    strokeWidth="1.2"
+                  />
+                  <path d="M0 22 L50 4 L100 22 Z" fill="rgba(255,255,255,0.28)" />
+                  <rect x="42" y="27" width="16" height="21" rx="2" fill="rgba(255,255,255,0.35)" />
+                  <rect x="18" y="27" width="11" height="10" rx="1.5" fill="rgba(186,230,253,0.6)" />
+                  <rect x="71" y="27" width="11" height="10" rx="1.5" fill="rgba(186,230,253,0.6)" />
+                </g>
+                <g transform="translate(36, 18)">
+                  <rect x="0" y="6" width="2.5" height="78" rx="1.2" fill="rgba(255,255,255,0.75)" />
+                  <circle cx="1.25" cy="4.5" r="2.6" fill="#FBBF24" />
+                  <g>
+                    <rect x="2.5" y="8" width="22" height="2.4" fill="#EF4444" />
+                    <rect x="2.5" y="10.4" width="22" height="2.4" fill="#FFFFFF" />
+                    <rect x="2.5" y="12.8" width="22" height="4.4" fill="#1D4ED8" />
+                    <rect x="2.5" y="17.2" width="22" height="2.4" fill="#FFFFFF" />
+                    <rect x="2.5" y="19.6" width="22" height="2.4" fill="#EF4444" />
+                  </g>
+                </g>
+                <g transform="translate(114, 34)">
+                  <rect
+                    x="0"
+                    y="0"
+                    width="82"
+                    height="64"
+                    rx="12"
+                    fill="url(#tmHeaderCardGrad)"
+                    stroke="rgba(255,255,255,0.85)"
+                    strokeWidth="1.2"
+                  />
+                  <circle cx="16" cy="18" r="5.5" fill="#10B981" />
+                  <path
+                    d="M13.5 18 L15.3 19.8 L18.7 16.2"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <rect x="26" y="15.5" width="42" height="5" rx="2.5" fill="#CBD5E1" />
+                  <circle cx="16" cy="34" r="5.5" fill="#10B981" />
+                  <path
+                    d="M13.5 34 L15.3 35.8 L18.7 32.2"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <rect x="26" y="31.5" width="34" height="5" rx="2.5" fill="#CBD5E1" />
+                  <circle cx="16" cy="50" r="5.5" fill="#F59E0B" />
+                  <path
+                    d="M16 47.4 V50 L17.8 51.2"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <rect x="26" y="47.5" width="28" height="5" rx="2.5" fill="#E2E8F0" />
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          {/* Row 2: Teacher User Display Strip & Account Actions */}
+          <div className="rounded-2xl bg-[#071E30]/55 border border-white/15 px-3 py-2 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-full bg-amber-300/20 border border-amber-200/40 text-amber-200 flex items-center justify-center shrink-0">
+                <User className="w-4 h-4" />
+              </span>
+              <div className="min-w-0 leading-tight">
+                <p className="text-xs sm:text-sm font-bold text-white truncate">
+                  {displayName}
+                </p>
+                <p className="text-[11px] text-sky-100/90 truncate">
+                  {roleLabel}
+                  {scopeSummary ? ` · ${scopeSummary}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onChangePassword}
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/12 hover:bg-white/22 border border-white/20 text-white cursor-pointer transition-colors"
+                aria-label="เปลี่ยนรหัสผ่าน"
+                title="เปลี่ยนรหัสผ่าน"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/12 hover:bg-white/22 border border-white/20 text-white cursor-pointer transition-colors"
+                aria-label="ออกจากระบบ"
+                title="ออกจากระบบ"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Rounded Curve Overlap Strip: Active View Title + Date Selector */}
+      <div className="-mt-4 rounded-t-3xl bg-slate-50 px-4 sm:px-6 pt-3.5 pb-1 flex items-center justify-between gap-3 border-t border-white/60">
+        <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+          {currentNavLabel}
+        </h1>
+        <div className="relative flex items-center shrink-0">
+          <Calendar className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
+          <input
+            type="date"
+            value={selectedDate}
+            max={maxDate}
+            onChange={(e) => {
+              if (e.target.value) onDateChange(e.target.value);
+            }}
+            aria-label="เลือกวันที่เช็คชื่อ"
+            className="min-h-[38px] pl-9 pr-2.5 py-1 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-mono tabular-nums text-slate-800 focus:outline-none focus:border-[#0F3D5E]"
+          />
+        </div>
+      </div>
+    </div>
   );
 }
