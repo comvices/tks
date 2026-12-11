@@ -1,0 +1,1304 @@
+{
+  "entities": {
+    "BootstrapStatus": {
+      "title": "BootstrapStatus",
+      "description": "Immutable one-time initialization lock indicating initial password-based Admin account has been provisioned.",
+      "type": "object",
+      "properties": {
+        "initialized": {
+          "type": "boolean",
+          "description": "Always true once the initial Admin account is created."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["initialized", "createdAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Trusted administrator registry entry for Dhammakhosit School.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Administrator login username."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Internal Firebase Auth email derived from username."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who granted this role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["email", "createdBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Staff user profile with 4-tier RBAC role, homeroom assignments, and Username login identity.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID."
+        },
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32,
+          "description": "Fixed school identifier."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Unique login username for staff account."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full display name of staff user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Internal Firebase Auth email mapped from username."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "advisor", "subject_teacher", "student_affairs", "executive"],
+          "maxLength": 24,
+          "description": "RBAC role: admin, advisor, subject_teacher, student_affairs, or executive."
+        },
+        "assignedRoom": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Primary homeroom label or summary (e.g. ป.4/1 or ทุกห้อง)."
+        },
+        "assignedRooms": {
+          "type": "array",
+          "description": "List of homeroom classrooms assigned to a teacher (advisor or subject_teacher, max 10)."
+        },
+        "assignedSubjects": {
+          "type": "array",
+          "description": "List of subject IDs assigned to a teacher (advisor or subject_teacher, max 30)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the staff account is enabled for school operations."
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["password"],
+          "maxLength": 16,
+          "description": "Username and password authentication method."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "schoolId",
+        "username",
+        "displayName",
+        "email",
+        "role",
+        "assignedRoom",
+        "assignedRooms",
+        "active",
+        "authProvider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Active student roster entry at Dhammakhosit School (non-PII).",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "studentCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "classroom": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "numberInRoom": {
+          "type": "integer"
+        },
+        "parentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "semesterCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[12]$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "studentCode",
+        "fullName",
+        "classroom",
+        "numberInRoom",
+        "parentName",
+        "semesterCode",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentPrivateContact": {
+      "title": "StudentPrivateContact",
+      "description": "Isolated parent PII contact record for absent notifications.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "parentPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "parentLineId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["schoolId", "parentPhone", "parentLineId", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AttendanceDay": {
+      "title": "AttendanceDay",
+      "description": "Daily morning assembly attendance summary for real-time dashboard and 1-semester historical charts.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "semesterCode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[12]$"
+        },
+        "weekNumber": {
+          "type": "integer"
+        },
+        "weekLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "dayLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "totalStudents": {
+          "type": "integer"
+        },
+        "presentCount": {
+          "type": "integer"
+        },
+        "lateCount": {
+          "type": "integer"
+        },
+        "leaveCount": {
+          "type": "integer"
+        },
+        "absentCount": {
+          "type": "integer"
+        },
+        "submittedRooms": {
+          "type": "array",
+          "description": "Classrooms whose morning roll-call summary has been confirmed on this date."
+        },
+        "isHoliday": {
+          "type": "boolean",
+          "description": "True if this date is marked as a school holiday or non-assembly day."
+        },
+        "holidayReason": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional reason when marked as a holiday."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "dateKey",
+        "monthKey",
+        "semesterCode",
+        "weekNumber",
+        "weekLabel",
+        "dayLabel",
+        "totalStudents",
+        "presentCount",
+        "lateCount",
+        "leaveCount",
+        "absentCount",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Individual student check-in record with optional face verification photo.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "semesterCode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[12]$"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentCode": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "classroom": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["present", "late", "leave", "absent"],
+          "maxLength": 16
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "facePhotoDataUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "faceVerified": {
+          "type": "boolean"
+        },
+        "verifiedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "recordedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "parentNotified": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "dateKey",
+        "monthKey",
+        "semesterCode",
+        "studentId",
+        "studentCode",
+        "studentName",
+        "classroom",
+        "status",
+        "note",
+        "facePhotoDataUrl",
+        "faceVerified",
+        "verifiedAtIso",
+        "recordedByUid",
+        "recordedByName",
+        "parentNotified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ParentNotification": {
+      "title": "ParentNotification",
+      "description": "Real-time absence alert pushed to parent portal with acknowledgment tracking.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "classroom": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "parentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["absent", "late"],
+          "maxLength": 16
+        },
+        "message": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 500
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["app", "telegram_group"],
+          "maxLength": 24
+        },
+        "telegramGroupTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "telegramDispatchStatus": {
+          "type": "string",
+          "enum": ["delivered", "pending_bot", "failed", "not_applicable"],
+          "maxLength": 24
+        },
+        "telegramMessageId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["sent", "acknowledged"],
+          "maxLength": 24
+        },
+        "parentReply": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "acknowledgedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sentByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sentByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "dateKey",
+        "studentId",
+        "studentName",
+        "classroom",
+        "parentName",
+        "status",
+        "message",
+        "channel",
+        "deliveryStatus",
+        "parentReply",
+        "acknowledgedAtIso",
+        "sentByUid",
+        "sentByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "School grade level and room configuration for Dhammakhosit School.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "gradeLevel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "roomNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "gradeLevel",
+        "roomNumber",
+        "displayName",
+        "sortOrder",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TelegramGroupConfig": {
+      "title": "TelegramGroupConfig",
+      "description": "Per-classroom Telegram parent group configuration for Dhammakhosit School.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "classroomId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classroom": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "groupTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "chatId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^$|^-?[0-9]+$|^@[a-zA-Z0-9_]{5,32}$"
+        },
+        "inviteUrl": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "notifyOnLate": {
+          "type": "boolean"
+        },
+        "lastTestedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "classroomId",
+        "classroom",
+        "groupTitle",
+        "chatId",
+        "inviteUrl",
+        "enabled",
+        "notifyOnLate",
+        "lastTestedAtIso",
+        "lastError",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "School-wide active semester and executive Telegram summary configuration.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "currentSemesterCode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[12]$"
+        },
+        "executiveTelegramChatId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^$|^-?[0-9]+$|^@[a-zA-Z0-9_]{5,32}$"
+        },
+        "executiveTelegramTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "behaviorBaseScore": {
+          "type": "integer",
+          "description": "Default starting behavior score per student each semester (default 100)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "currentSemesterCode",
+        "executiveTelegramChatId",
+        "executiveTelegramTitle",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BehaviorIndicator": {
+      "title": "BehaviorIndicator",
+      "description": "Configurable positive (merit) or negative (demerit) behavior indicator rubric for Dhammakhosit School.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["ความประพฤติ", "จิตอาสา", "ความรับผิดชอบ", "ระเบียบวินัย", "คุณธรรมจริยธรรม", "อื่นๆ"],
+          "maxLength": 40
+        },
+        "type": {
+          "type": "string",
+          "enum": ["merit", "demerit"],
+          "maxLength": 16
+        },
+        "points": {
+          "type": "integer",
+          "description": "Point magnitude (1 to 100) added for merit or deducted for demerit."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "code",
+        "title",
+        "category",
+        "type",
+        "points",
+        "description",
+        "active",
+        "sortOrder",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BehaviorRecord": {
+      "title": "BehaviorRecord",
+      "description": "Individual student behavior score log entry linked to a behavior indicator.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "semesterCode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[12]$"
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "classroom": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "indicatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "indicatorTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["ความประพฤติ", "จิตอาสา", "ความรับผิดชอบ", "ระเบียบวินัย", "คุณธรรมจริยธรรม", "อื่นๆ"],
+          "maxLength": 40
+        },
+        "type": {
+          "type": "string",
+          "enum": ["merit", "demerit"],
+          "maxLength": 16
+        },
+        "pointsDelta": {
+          "type": "integer",
+          "description": "Signed behavior score adjustment (+ for merit, - for demerit)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "recordedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "dateKey",
+        "monthKey",
+        "semesterCode",
+        "studentId",
+        "studentCode",
+        "studentName",
+        "classroom",
+        "indicatorId",
+        "indicatorTitle",
+        "category",
+        "type",
+        "pointsDelta",
+        "note",
+        "recordedByUid",
+        "recordedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail of attendance edits, holiday toggles, semester changes, classroom promotions, and RBAC changes.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["dhammakhosit"],
+          "maxLength": 32
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["attendance_edit", "class_attendance_edit", "academic_setup", "holiday_toggle", "semester_change", "classroom_promote", "role_change", "seed_cleanup", "db_maintenance", "settings_update", "behavior_indicator", "behavior_record"],
+          "maxLength": 32
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "targetLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "advisor", "subject_teacher", "student_affairs", "executive"],
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "actionType",
+        "summary",
+        "targetLabel",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "createdAt"
+      ]
+    },
+    "SubjectEntity": {
+      "title": "SubjectEntity",
+      "description": "Academic subject offered at Dhammakhosit School.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "enum": ["dhammakhosit"], "maxLength": 32 },
+        "subjectCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "subjectName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "learningArea": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hoursPerWeek": { "type": "integer" },
+        "totalSemesterHours": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "subjectCode",
+        "subjectName",
+        "learningArea",
+        "hoursPerWeek",
+        "totalSemesterHours",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PeriodConfig": {
+      "title": "PeriodConfig",
+      "description": "Daily class period bell schedule configuration.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "enum": ["dhammakhosit"], "maxLength": 32 },
+        "periodNumber": { "type": "integer" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "startTime": { "type": "string", "maxLength": 5, "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "endTime": { "type": "string", "maxLength": 5, "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "active": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "periodNumber",
+        "label",
+        "startTime",
+        "endTime",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TimetableSlot": {
+      "title": "TimetableSlot",
+      "description": "Weekly timetable slot linking day, period, classroom or elective group, subject, and teacher.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "enum": ["dhammakhosit"], "maxLength": 32 },
+        "semesterCode": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[12]$" },
+        "dayOfWeek": { "type": "integer" },
+        "periodNumber": { "type": "integer" },
+        "classroom": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "subjectName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "teacherUid": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roomNote": { "type": "string", "maxLength": 80 },
+        "isElective": { "type": "boolean" },
+        "studentIds": { "type": "array", "description": "Optional list of enrolled student IDs when isElective is true (max 100)." },
+        "active": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "semesterCode",
+        "dayOfWeek",
+        "periodNumber",
+        "classroom",
+        "subjectId",
+        "subjectCode",
+        "subjectName",
+        "teacherUid",
+        "teacherName",
+        "roomNote",
+        "isElective",
+        "studentIds",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassAttendanceSession": {
+      "title": "ClassAttendanceSession",
+      "description": "Classroom period attendance summary and teaching/cancellation state.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "enum": ["dhammakhosit"], "maxLength": 32 },
+        "dateKey": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "monthKey": { "type": "string", "maxLength": 12, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "semesterCode": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[12]$" },
+        "dayOfWeek": { "type": "integer" },
+        "periodNumber": { "type": "integer" },
+        "slotId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classroom": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "subjectName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "assignedTeacherUid": { "type": "string", "maxLength": 128 },
+        "assignedTeacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recordedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isSubstitute": { "type": "boolean" },
+        "isCancelled": { "type": "boolean" },
+        "cancelReason": { "type": "string", "maxLength": 160 },
+        "teachingNote": { "type": "string", "maxLength": 300 },
+        "totalStudents": { "type": "integer" },
+        "presentCount": { "type": "integer" },
+        "lateCount": { "type": "integer" },
+        "leaveCount": { "type": "integer" },
+        "absentCount": { "type": "integer" },
+        "truancyFlagCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "dateKey",
+        "monthKey",
+        "semesterCode",
+        "dayOfWeek",
+        "periodNumber",
+        "slotId",
+        "classroom",
+        "subjectId",
+        "subjectCode",
+        "subjectName",
+        "assignedTeacherUid",
+        "assignedTeacherName",
+        "recordedByUid",
+        "recordedByName",
+        "isSubstitute",
+        "isCancelled",
+        "cancelReason",
+        "teachingNote",
+        "totalStudents",
+        "presentCount",
+        "lateCount",
+        "leaveCount",
+        "absentCount",
+        "truancyFlagCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassAttendanceRecord": {
+      "title": "ClassAttendanceRecord",
+      "description": "Per-student classroom period attendance record with flagpole cross-check status.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "enum": ["dhammakhosit"], "maxLength": 32 },
+        "sessionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "monthKey": { "type": "string", "maxLength": 12, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "semesterCode": { "type": "string", "maxLength": 16, "pattern": "^[0-9]{4}-[12]$" },
+        "periodNumber": { "type": "integer" },
+        "slotId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "subjectName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "classroom": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "status": { "type": "string", "enum": ["present", "late", "leave", "absent"], "maxLength": 16 },
+        "note": { "type": "string", "maxLength": 300 },
+        "flagpoleStatus": { "type": "string", "enum": ["present", "late", "leave", "absent"], "maxLength": 16 },
+        "isTruantSuspect": { "type": "boolean" },
+        "recordedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "sessionId",
+        "dateKey",
+        "monthKey",
+        "semesterCode",
+        "periodNumber",
+        "slotId",
+        "subjectId",
+        "subjectCode",
+        "subjectName",
+        "studentId",
+        "studentCode",
+        "studentName",
+        "classroom",
+        "status",
+        "note",
+        "flagpoleStatus",
+        "isTruantSuspect",
+        "recordedByUid",
+        "recordedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/appStatus/{docId}": {
+      "schema": { "$ref": "#/entities/BootstrapStatus" },
+      "description": "Immutable one-time bootstrap lock for password-based Admin initialization."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Trusted administrator UID registry."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Username-based staff user profile with 4-tier RBAC role and homeroom assignments."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Dhammakhosit School student roster."
+    },
+    "/students/{studentId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StudentPrivateContact" },
+      "description": "Isolated parent contact PII subcollection."
+    },
+    "/attendanceDays/{dayId}": {
+      "schema": { "$ref": "#/entities/AttendanceDay" },
+      "description": "Daily aggregate attendance snapshot per school day."
+    },
+    "/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Per-student morning assembly attendance deviation or face-verified record."
+    },
+    "/parentNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/ParentNotification" },
+      "description": "Real-time absence notification dispatch and parent acknowledgment log."
+    },
+    "/classrooms/{classroomId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Configurable grade levels and classroom rooms."
+    },
+    "/telegramGroups/{classroomId}": {
+      "schema": { "$ref": "#/entities/TelegramGroupConfig" },
+      "description": "Per-classroom Telegram parent group link and chat ID configuration."
+    },
+    "/schoolSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "School-wide semester and executive Telegram summary configuration."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit log entries."
+    },
+    "/behaviorIndicators/{indicatorId}": {
+      "schema": { "$ref": "#/entities/BehaviorIndicator" },
+      "description": "Configurable school behavior rubric indicators (positive merit and negative demerit)."
+    },
+    "/behaviorRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/BehaviorRecord" },
+      "description": "Individual student behavior score adjustment logs."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectEntity" },
+      "description": "Academic subject catalog for classroom attendance."
+    },
+    "/periodConfigs/{periodId}": {
+      "schema": { "$ref": "#/entities/PeriodConfig" },
+      "description": "School bell schedule period time configurations."
+    },
+    "/timetableSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/TimetableSlot" },
+      "description": "Weekly timetable schedule slots mapping period, classroom/group, subject, and teacher."
+    },
+    "/classAttendanceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ClassAttendanceSession" },
+      "description": "Confirmed classroom period attendance sessions and activity cancellations."
+    },
+    "/classAttendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/ClassAttendanceRecord" },
+      "description": "Individual student per-period attendance records with flagpole cross-check."
+    }
+  }
+}

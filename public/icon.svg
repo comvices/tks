@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0F3D5E" />
+  <rect x="44" y="44" width="424" height="424" rx="84" stroke="#EAB308" stroke-opacity="0.35" stroke-width="6" />
+  <!-- Flagpole base -->
+  <path d="M144 392H368" stroke="#F8FAFC" stroke-width="20" stroke-linecap="round" />
+  <path d="M180 392V128" stroke="#F8FAFC" stroke-width="20" stroke-linecap="round" />
+  <circle cx="180" cy="116" r="14" fill="#FACC15" />
+  <!-- Tricolor / School Flag -->
+  <path d="M196 136H348C356 136 362 142 362 150V236C362 244 356 250 348 250H196V136Z" fill="#1D4ED8" />
+  <rect x="196" y="136" width="166" height="26" fill="#DC2626" />
+  <rect x="196" y="162" width="166" height="20" fill="#F8FAFC" />
+  <rect x="196" y="182" width="166" height="24" fill="#1E3A8A" />
+  <rect x="196" y="206" width="166" height="20" fill="#F8FAFC" />
+  <rect x="196" y="226" width="166" height="24" fill="#DC2626" />
+  <!-- Checkmark badge -->
+  <circle cx="332" cy="330" r="66" fill="#10B981" stroke="#0F3D5E" stroke-width="14" />
+  <path d="M302 331L323 352L364 310" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

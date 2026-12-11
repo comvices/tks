@@ -1,0 +1,2323 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  User,
+} from 'firebase/auth';
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  AlertTriangle,
+  Award,
+  BarChart3,
+  BookOpen,
+  Calendar,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardCheck,
+  ClipboardList,
+  Eye,
+  EyeOff,
+  FileDown,
+  KeyRound,
+  LogOut,
+  Menu,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  testFirestoreConnection,
+} from './firebase';
+import {
+  changeOwnPassword,
+  changeStaffPasswordWithCurrent,
+  checkBootstrapInitialized,
+  checkNeedsSeed,
+  cleanupAndAlignDatabase,
+  clearSeedSampleData,
+  confirmDailySummary,
+  createStudentWithContact,
+  createUsernamePasswordUser,
+  deleteBehaviorIndicator,
+  deleteBehaviorRecord,
+  deleteStaffUserAccount,
+  ensureDefaultBehaviorIndicatorsIfEmpty,
+  ensureDefaultClassroomsIfEmpty,
+  ensureUserAndAdmin,
+  getSeedRosterIds,
+  getStudentPrivateContact,
+  importStudentsFromExcel,
+  initializeFirstAdminAccount,
+  inspectLegacyDatabaseState,
+  normalizeUserProfile,
+  promoteStudentsToNextGrade,
+  recordStudentBehaviors,
+  saveBehaviorBaseScoreSetting,
+  saveSchoolSettings,
+  saveStudentAttendance,
+  seedDefaultBehaviorIndicators,
+  seedInitialSchoolData,
+  sendClassroomTelegramSummary,
+  sendExecutiveTelegramSummary,
+  toggleBehaviorIndicatorActive,
+  toggleClassroomActive,
+  toggleSchoolHoliday,
+  updateStudentInfo,
+  updateUserRoleAssignment,
+  upsertBehaviorIndicator,
+  upsertClassroom,
+  usernameToAuthEmail,
+  verifyStaffCredentials,
+} from './services/attendanceService';
+import {
+  deleteSubject,
+  deleteTimetableSlot,
+  saveClassPeriodAttendance,
+  seedDefaultAcademicStructure,
+  sendTruancyTelegramAlert,
+  togglePeriodCancelled,
+  upsertPeriodConfig,
+  upsertSubject,
+  upsertTimetableSlot,
+} from './services/classroomAttendanceService';
+import {
+  AttendanceDay,
+  AttendanceRecord,
+  AttendanceStatus,
+  AuditLogEntry,
+  BehaviorIndicator,
+  BehaviorRecord,
+  ClassAttendanceRecord,
+  ClassAttendanceSession,
+  ClassroomEntity,
+  CURRENT_SEMESTER_CODE,
+  DEFAULT_BEHAVIOR_BASE_SCORE,
+  INITIAL_ADMIN_USERNAME,
+  ParentNotification,
+  PeriodConfig,
+  ROLE_META,
+  SCHOOL_ID,
+  SCHOOL_LOCATION,
+  SCHOOL_LOGO_URL,
+  SCHOOL_NAME,
+  SchoolSettings,
+  Student,
+  SubjectEntity,
+  TelegramGroupConfig,
+  TimetableSlot,
+  UserProfile,
+  UserRole,
+} from './types/attendance';
+import { mergeDynamicClassrooms } from './utils/classrooms';
+import { getTodayDateKey } from './utils/thaiDates';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SignInScreen } from './components/SignInScreen';
+import { RollCallView } from './components/RollCallView';
+import { ClassRollCallView } from './components/ClassRollCallView';
+import { TruancyMonitorView } from './components/TruancyMonitorView';
+import { SubjectReport80View } from './components/SubjectReport80View';
+import { AcademicSetupView } from './components/AcademicSetupView';
+import { ExecutiveDashboardView } from './components/ExecutiveDashboardView';
+import { MonthlyPdfReportView } from './components/MonthlyPdfReportView';
+import { StudentsManageView } from './components/StudentsManageView';
+import { BehaviorManageView } from './components/BehaviorManageView';
+import { AdminAccessControlView } from './components/AdminAccessControlView';
+import { StudentAttendanceModal } from './components/StudentAttendanceModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import {
+  MenuDrawerBannerGraphic,
+  MobileCanvasLineArtBackdrop,
+  PastelEffectTone,
+  TopCornerPastelSavingEffect,
+} from './components/MobileGraphics';
+
+type ActiveTab =
+  | 'rollcall'
+  | 'class_rollcall'
+  | 'truancy_monitor'
+  | 'subject_reports'
+  | 'dashboard'
+  | 'reports'
+  | 'students'
+  | 'academic_setup'
+  | 'behavior'
+  | 'admin_users';
+
+type NavGroupId = 'daily' | 'reports' | 'manage';
+
+const NAV_GROUP_ORDER: NavGroupId[] = ['daily', 'reports', 'manage'];
+
+const NAV_GROUP_LABELS: Record<NavGroupId, string> = {
+  daily: 'ปฏิบัติงานประจำวัน',
+  reports: 'ภาพรวม & รายงาน',
+  manage: 'ทะเบียน & ตั้งค่าระบบ',
+};
+
+const NAV_GROUP_ICON_STYLES: Record<NavGroupId, string> = {
+  daily: 'bg-emerald-50 text-emerald-700 border-emerald-200/70',
+  reports: 'bg-sky-50 text-[#0F3D5E] border-sky-200/70',
+  manage: 'bg-amber-50 text-amber-700 border-amber-200/70',
+};
+
+const NAV_ITEMS: Array<{
+  id: ActiveTab;
+  label: string;
+  shortLabel: string;
+  icon: typeof ClipboardCheck;
+  group: NavGroupId;
+  roles: UserRole[];
+}> = [
+  // 1. ปฏิบัติงานประจำวัน (เช็คชื่อเช้า -> เช็คชื่อรายคาบ -> ติดตามขาดคาบ -> บันทึกพฤติกรรม)
+  {
+    id: 'rollcall',
+    label: 'เช็คชื่อหน้าเสาธง',
+    shortLabel: 'หน้าเสาธง',
+    icon: ClipboardCheck,
+    group: 'daily',
+    roles: ['admin', 'advisor', 'subject_teacher', 'student_affairs'],
+  },
+  {
+    id: 'class_rollcall',
+    label: 'เช็คชื่อในชั้นเรียน',
+    shortLabel: 'เช็คชื่อคาบ',
+    icon: ClipboardList,
+    group: 'daily',
+    roles: ['admin', 'subject_teacher', 'advisor', 'student_affairs'],
+  },
+  {
+    id: 'truancy_monitor',
+    label: 'ติดตามขาดคาบ / หนีเรียน',
+    shortLabel: 'ขาดคาบ',
+    icon: ShieldAlert,
+    group: 'daily',
+    roles: ['admin', 'advisor', 'subject_teacher', 'student_affairs', 'executive'],
+  },
+  {
+    id: 'behavior',
+    label: 'พฤติกรรมนักเรียน',
+    shortLabel: 'พฤติกรรม',
+    icon: Award,
+    group: 'daily',
+    roles: ['admin', 'student_affairs', 'executive'],
+  },
+  // 2. ภาพรวม & รายงานสรุป (แดชบอร์ดภาพรวม -> รายงาน PDF สิ้นเดือน -> ปพ.5 เกณฑ์ 80%)
+  {
+    id: 'dashboard',
+    label: 'แดชบอร์ดภาพรวมระบบ',
+    shortLabel: 'แดชบอร์ด',
+    icon: BarChart3,
+    group: 'reports',
+    roles: ['admin', 'student_affairs', 'executive'],
+  },
+  {
+    id: 'reports',
+    label: 'รายงาน PDF สิ้นเดือน',
+    shortLabel: 'รายงาน PDF',
+    icon: FileDown,
+    group: 'reports',
+    roles: ['admin', 'advisor', 'subject_teacher', 'student_affairs', 'executive'],
+  },
+  {
+    id: 'subject_reports',
+    label: 'ปพ.5 รายวิชา & เกณฑ์ 80%',
+    shortLabel: 'ปพ.5 (80%)',
+    icon: BookOpen,
+    group: 'reports',
+    roles: ['admin', 'subject_teacher', 'advisor', 'student_affairs', 'executive'],
+  },
+  // 3. ทะเบียน & ตั้งค่าระบบ (ข้อมูลนักเรียน -> วิชา & ตารางสอน -> สิทธิ์ผู้ใช้ & ตั้งค่าระบบ)
+  {
+    id: 'students',
+    label: 'ทะเบียนนักเรียน',
+    shortLabel: 'นักเรียน',
+    icon: Users,
+    group: 'manage',
+    roles: ['admin', 'student_affairs'],
+  },
+  {
+    id: 'academic_setup',
+    label: 'วิชา & ตารางสอน',
+    shortLabel: 'ตารางสอน',
+    icon: CalendarClock,
+    group: 'manage',
+    roles: ['admin', 'student_affairs'],
+  },
+  {
+    id: 'admin_users',
+    label: 'จัดการสิทธิ์ & ตั้งค่าระบบ',
+    shortLabel: 'จัดการสิทธิ์',
+    icon: ShieldCheck,
+    group: 'manage',
+    roles: ['admin'],
+  },
+];
+
+const MOBILE_GRID_COLS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+};
+
+function getDefaultTabForProfile(profile: UserProfile): ActiveTab {
+  if (profile.role === 'executive') return 'dashboard';
+  if (profile.role === 'advisor' || profile.role === 'subject_teacher') {
+    if (profile.assignedRooms.length > 0) return 'rollcall';
+    if (profile.assignedSubjects.length > 0 || profile.role === 'subject_teacher') {
+      return 'class_rollcall';
+    }
+    return 'rollcall';
+  }
+  return 'rollcall';
+}
+
+function AttendanceAppContent() {
+  const prefersReducedMotion = useReducedMotion();
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [needsEmailProviderSetup, setNeedsEmailProviderSetup] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [dataLoading, setDataLoading] = useState(true);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('rollcall');
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayDateKey());
+
+  const [students, setStudents] = useState<Student[]>([]);
+  const [classrooms, setClassrooms] = useState<ClassroomEntity[]>([]);
+  const [telegramGroups, setTelegramGroups] = useState<TelegramGroupConfig[]>([]);
+  const [attendanceDays, setAttendanceDays] = useState<AttendanceDay[]>([]);
+  const [allRecords, setAllRecords] = useState<AttendanceRecord[]>([]);
+  const [notifications, setNotifications] = useState<ParentNotification[]>([]);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [bootstrapInitialized, setBootstrapInitialized] = useState(true);
+  const [schoolSettings, setSchoolSettings] = useState<SchoolSettings | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [behaviorIndicators, setBehaviorIndicators] = useState<BehaviorIndicator[]>([]);
+  const [behaviorRecords, setBehaviorRecords] = useState<BehaviorRecord[]>([]);
+  const [periodConfigs, setPeriodConfigs] = useState<PeriodConfig[]>([]);
+  const [subjects, setSubjects] = useState<SubjectEntity[]>([]);
+  const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>([]);
+  const [classSessions, setClassSessions] = useState<ClassAttendanceSession[]>([]);
+  const [classRecords, setClassRecords] = useState<ClassAttendanceRecord[]>([]);
+  const [selectedStudentModal, setSelectedStudentModal] = useState<Student | null>(null);
+  const [showMobileMenuDrawer, setShowMobileMenuDrawer] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmNewPw, setConfirmNewPw] = useState('');
+  const [showPwFields, setShowPwFields] = useState(false);
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null);
+  const migratedClassroomsRef = useRef(false);
+  const seededIndicatorsRef = useRef(false);
+  const [isGlobalSaving, setIsGlobalSaving] = useState(false);
+  const [globalSavingTone, setGlobalSavingTone] = useState<PastelEffectTone>('rose');
+  const [globalSavingLabel, setGlobalSavingLabel] = useState<string | undefined>(undefined);
+  const savingCountRef = useRef(0);
+  const saveStartedAtRef = useRef(0);
+  const hideSaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hideSaveTimerRef.current !== null) {
+        window.clearTimeout(hideSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerColorCircleFlash = (tone: PastelEffectTone, label?: string) => {
+    if (hideSaveTimerRef.current !== null) {
+      window.clearTimeout(hideSaveTimerRef.current);
+      hideSaveTimerRef.current = null;
+    }
+    saveStartedAtRef.current = Date.now();
+    setGlobalSavingTone(tone);
+    setGlobalSavingLabel(label);
+    setIsGlobalSaving(true);
+    if (savingCountRef.current === 0) {
+      const duration = prefersReducedMotion ? 180 : 520;
+      hideSaveTimerRef.current = window.setTimeout(() => {
+        hideSaveTimerRef.current = null;
+        if (savingCountRef.current === 0) {
+          setIsGlobalSaving(false);
+        }
+      }, duration);
+    }
+  };
+
+  const withSavingIndicator = async <T,>(
+    fn: () => Promise<T>,
+    tone: PastelEffectTone = 'rose',
+    label?: string
+  ): Promise<T> => {
+    if (hideSaveTimerRef.current !== null) {
+      window.clearTimeout(hideSaveTimerRef.current);
+      hideSaveTimerRef.current = null;
+    }
+    saveStartedAtRef.current = Date.now();
+    savingCountRef.current += 1;
+    setGlobalSavingTone(tone);
+    setGlobalSavingLabel(label);
+    setIsGlobalSaving(true);
+    try {
+      return await fn();
+    } finally {
+      savingCountRef.current = Math.max(0, savingCountRef.current - 1);
+      if (savingCountRef.current === 0) {
+        const minDuration = prefersReducedMotion ? 180 : 520;
+        const elapsed = Date.now() - saveStartedAtRef.current;
+        const remaining = Math.max(0, minDuration - elapsed);
+        if (remaining === 0) {
+          setIsGlobalSaving(false);
+        } else {
+          hideSaveTimerRef.current = window.setTimeout(() => {
+            hideSaveTimerRef.current = null;
+            if (savingCountRef.current === 0) {
+              setIsGlobalSaving(false);
+            }
+          }, remaining);
+        }
+      }
+    }
+  };
+
+  useEffect(() => {
+    testFirestoreConnection();
+    checkBootstrapInitialized().then((done) => setBootstrapInitialized(done));
+
+    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!firebaseUser) {
+        setUser(null);
+        setUserProfile(null);
+        setAllUsers([]);
+        checkBootstrapInitialized().then((done) => setBootstrapInitialized(done));
+        setAuthReady(true);
+        setDataLoading(false);
+        return;
+      }
+
+      try {
+        setAuthError(null);
+        const profile = await ensureUserAndAdmin(firebaseUser);
+        setBootstrapInitialized(true);
+        setUser(firebaseUser);
+        setUserProfile(profile);
+        setActiveTab(getDefaultTabForProfile(profile));
+
+        if (profile.active && (profile.role === 'admin' || profile.role === 'student_affairs')) {
+          const needsSeed = await checkNeedsSeed();
+          if (needsSeed) {
+            setSeeding(true);
+            try {
+              await seedInitialSchoolData(firebaseUser, profile.displayName);
+            } finally {
+              setSeeding(false);
+            }
+          }
+        }
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันตัวตนกับ Firebase ได้');
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Real-time listener on own user profile so admin role changes apply live
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const unsubSelf = onSnapshot(
+      doc(db, 'users', user.uid),
+      (snap) => {
+        if (snap.exists()) {
+          const nextProfile = normalizeUserProfile(snap.data() as Record<string, unknown>);
+          setUserProfile(nextProfile);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+    );
+    return () => unsubSelf();
+  }, [authReady, user]);
+
+  // Real-time Firestore listeners (only active when authenticated & profile ready & active)
+  useEffect(() => {
+    if (!authReady || !user || !userProfile || !userProfile.active || seeding) return;
+
+    setDataLoading(true);
+    let loadedCount = 0;
+    const markLoaded = () => {
+      loadedCount += 1;
+      if (loadedCount >= 6) setDataLoading(false);
+    };
+
+    const classroomsQ = query(collection(db, 'classrooms'), where('schoolId', '==', SCHOOL_ID));
+    const unsubClassrooms = onSnapshot(
+      classroomsQ,
+      (snap) => {
+        setClassrooms(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassroomEntity, 'id'>) }))
+        );
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'classrooms')
+    );
+
+    const studentsQ = query(collection(db, 'students'), where('schoolId', '==', SCHOOL_ID));
+    const unsubStudents = onSnapshot(
+      studentsQ,
+      (snap) => {
+        setStudents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Student, 'id'>) })));
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'students')
+    );
+
+    const daysQ = query(collection(db, 'attendanceDays'), where('schoolId', '==', SCHOOL_ID));
+    const unsubDays = onSnapshot(
+      daysQ,
+      (snap) => {
+        setAttendanceDays(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AttendanceDay, 'id'>) }))
+        );
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'attendanceDays')
+    );
+
+    const recordsQ = query(collection(db, 'attendanceRecords'), where('schoolId', '==', SCHOOL_ID));
+    const unsubRecords = onSnapshot(
+      recordsQ,
+      (snap) => {
+        setAllRecords(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AttendanceRecord, 'id'>) }))
+        );
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'attendanceRecords')
+    );
+
+    const notifsQ = query(collection(db, 'parentNotifications'), where('schoolId', '==', SCHOOL_ID));
+    const unsubNotifs = onSnapshot(
+      notifsQ,
+      (snap) => {
+        setNotifications(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ParentNotification, 'id'>),
+          }))
+        );
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'parentNotifications')
+    );
+
+    const tgGroupsQ = query(collection(db, 'telegramGroups'), where('schoolId', '==', SCHOOL_ID));
+    const unsubTgGroups = onSnapshot(
+      tgGroupsQ,
+      (snap) => {
+        setTelegramGroups(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<TelegramGroupConfig, 'id'>),
+          }))
+        );
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'telegramGroups')
+    );
+
+    const settingsRef = doc(db, 'schoolSettings', SCHOOL_ID);
+    const unsubSettings = onSnapshot(
+      settingsRef,
+      (snap) => {
+        if (snap.exists()) {
+          setSchoolSettings({ id: snap.id, ...(snap.data() as Omit<SchoolSettings, 'id'>) });
+        } else {
+          setSchoolSettings(null);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `schoolSettings/${SCHOOL_ID}`)
+    );
+
+    const indicatorsQ = query(
+      collection(db, 'behaviorIndicators'),
+      where('schoolId', '==', SCHOOL_ID)
+    );
+    const unsubIndicators = onSnapshot(
+      indicatorsQ,
+      (snap) => {
+        setBehaviorIndicators(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BehaviorIndicator, 'id'>) }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorIndicators')
+    );
+
+    const shouldLoadBehaviorRecords = userProfile.role !== 'advisor' && userProfile.role !== 'subject_teacher';
+    let unsubBehaviorRecords: (() => void) | undefined;
+    if (shouldLoadBehaviorRecords) {
+      const behaviorRecordsQ = query(
+        collection(db, 'behaviorRecords'),
+        where('schoolId', '==', SCHOOL_ID)
+      );
+      unsubBehaviorRecords = onSnapshot(
+        behaviorRecordsQ,
+        (snap) => {
+          setBehaviorRecords(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BehaviorRecord, 'id'>) }))
+          );
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorRecords')
+      );
+    } else {
+      setBehaviorRecords([]);
+    }
+
+    const periodConfigsQ = query(
+      collection(db, 'periodConfigs'),
+      where('schoolId', '==', SCHOOL_ID)
+    );
+    const unsubPeriodConfigs = onSnapshot(
+      periodConfigsQ,
+      (snap) => {
+        setPeriodConfigs(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PeriodConfig, 'id'>) }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'periodConfigs')
+    );
+
+    const subjectsQ = query(collection(db, 'subjects'), where('schoolId', '==', SCHOOL_ID));
+    const unsubSubjects = onSnapshot(
+      subjectsQ,
+      (snap) => {
+        setSubjects(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SubjectEntity, 'id'>) })));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'subjects')
+    );
+
+    const slotsQ = query(collection(db, 'timetableSlots'), where('schoolId', '==', SCHOOL_ID));
+    const unsubSlots = onSnapshot(
+      slotsQ,
+      (snap) => {
+        setTimetableSlots(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TimetableSlot, 'id'>) }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'timetableSlots')
+    );
+
+    const classSessionsQ = query(
+      collection(db, 'classAttendanceSessions'),
+      where('schoolId', '==', SCHOOL_ID)
+    );
+    const unsubClassSessions = onSnapshot(
+      classSessionsQ,
+      (snap) => {
+        setClassSessions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassAttendanceSession, 'id'>) }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'classAttendanceSessions')
+    );
+
+    const classRecordsQ = query(
+      collection(db, 'classAttendanceRecords'),
+      where('schoolId', '==', SCHOOL_ID)
+    );
+    const unsubClassRecords = onSnapshot(
+      classRecordsQ,
+      (snap) => {
+        setClassRecords(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassAttendanceRecord, 'id'>) }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'classAttendanceRecords')
+    );
+
+    return () => {
+      unsubClassrooms();
+      unsubStudents();
+      unsubDays();
+      unsubRecords();
+      unsubNotifs();
+      unsubTgGroups();
+      unsubSettings();
+      unsubIndicators();
+      unsubBehaviorRecords?.();
+      unsubPeriodConfigs();
+      unsubSubjects();
+      unsubSlots();
+      unsubClassSessions();
+      unsubClassRecords();
+    };
+  }, [authReady, user, userProfile, seeding]);
+
+  // Admin-only listener for user accounts
+  useEffect(() => {
+    if (!authReady || !user || !userProfile || userProfile.role !== 'admin') return;
+
+    const usersQ = query(collection(db, 'users'), where('schoolId', '==', SCHOOL_ID));
+    const unsubUsers = onSnapshot(
+      usersQ,
+      (snap) => {
+        setAllUsers(snap.docs.map((d) => normalizeUserProfile(d.data() as Record<string, unknown>)));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+    );
+
+    return () => {
+      unsubUsers();
+    };
+  }, [authReady, user, userProfile]);
+
+  // Audit logs listener for Admin, Student Affairs & Executive
+  useEffect(() => {
+    if (!authReady || !user || !userProfile || !userProfile.active) return;
+    if (
+      userProfile.role !== 'admin' &&
+      userProfile.role !== 'student_affairs' &&
+      userProfile.role !== 'executive'
+    ) {
+      setAuditLogs([]);
+      return;
+    }
+
+    const getLogTimeMs = (raw: unknown): number => {
+      if (!raw || typeof raw !== 'object') return 0;
+      if ('seconds' in raw && typeof (raw as { seconds: number }).seconds === 'number') {
+        return (raw as { seconds: number }).seconds * 1000;
+      }
+      return 0;
+    };
+
+    const logsQ = query(collection(db, 'auditLogs'), where('schoolId', '==', SCHOOL_ID));
+    const unsubLogs = onSnapshot(
+      logsQ,
+      (snap) => {
+        const items = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogEntry, 'id'>) }))
+          .sort((a, b) => getLogTimeMs(b.createdAt) - getLogTimeMs(a.createdAt))
+          .slice(0, 200);
+        setAuditLogs(items);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'auditLogs')
+    );
+
+    return () => unsubLogs();
+  }, [authReady, user, userProfile]);
+
+  // Auto-populate classrooms collection once for existing databases (Admin & Student Affairs only)
+  useEffect(() => {
+    if (!authReady || !user || !userProfile || seeding || dataLoading) return;
+    if (userProfile.role !== 'admin' && userProfile.role !== 'student_affairs') return;
+    if (classrooms.length === 0 && !migratedClassroomsRef.current) {
+      migratedClassroomsRef.current = true;
+      ensureDefaultClassroomsIfEmpty(user, students);
+    }
+    if (behaviorIndicators.length === 0 && !seededIndicatorsRef.current) {
+      seededIndicatorsRef.current = true;
+      ensureDefaultBehaviorIndicatorsIfEmpty(user);
+    }
+  }, [authReady, user, userProfile, seeding, dataLoading, classrooms.length, students, behaviorIndicators.length]);
+
+  const activeClassrooms = useMemo(
+    () => mergeDynamicClassrooms(classrooms, students),
+    [classrooms, students]
+  );
+
+  const isTeacherRole =
+    userProfile?.role === 'advisor' || userProfile?.role === 'subject_teacher';
+
+  // For teachers, homeroomFilter is an array (possibly empty [] for subject-only teachers);
+  // for admin/student_affairs/executive it is undefined (unrestricted school-wide access).
+  const homeroomFilter = useMemo(
+    () => (isTeacherRole && userProfile ? userProfile.assignedRooms : undefined),
+    [isTeacherRole, userProfile]
+  );
+
+  const hasHomeroomScope =
+    userProfile?.role === 'admin' ||
+    userProfile?.role === 'student_affairs' ||
+    Boolean(homeroomFilter && homeroomFilter.length > 0);
+
+  const teacherAssignedSubjectIds = useMemo(() => {
+    if (!isTeacherRole || !userProfile) return undefined;
+    if (userProfile.assignedSubjects.length > 0) {
+      return new Set(userProfile.assignedSubjects);
+    }
+    const fallback = new Set<string>();
+    for (const slot of timetableSlots) {
+      if (
+        slot.active &&
+        (slot.teacherUid === userProfile.uid ||
+          slot.teacherName.trim() === userProfile.displayName.trim())
+      ) {
+        fallback.add(slot.subjectId);
+      }
+    }
+    return fallback;
+  }, [isTeacherRole, userProfile, timetableSlots]);
+
+  const hasTeachingScope =
+    userProfile?.role === 'admin' ||
+    userProfile?.role === 'student_affairs' ||
+    Boolean(teacherAssignedSubjectIds && teacherAssignedSubjectIds.size > 0);
+
+  const teacherSubjects = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return subjects;
+    return subjects.filter((s) => teacherAssignedSubjectIds.has(s.id));
+  }, [subjects, teacherAssignedSubjectIds]);
+
+  const teacherSlots = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return timetableSlots;
+    return timetableSlots.filter((s) => teacherAssignedSubjectIds.has(s.subjectId));
+  }, [timetableSlots, teacherAssignedSubjectIds]);
+
+  const teacherSessions = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return classSessions;
+    return classSessions.filter((s) => teacherAssignedSubjectIds.has(s.subjectId));
+  }, [classSessions, teacherAssignedSubjectIds]);
+
+  const teacherClassRecords = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return classRecords;
+    return classRecords.filter((r) => teacherAssignedSubjectIds.has(r.subjectId));
+  }, [classRecords, teacherAssignedSubjectIds]);
+
+  const teacherClassrooms = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return activeClassrooms;
+    const roomSet = new Set<string>();
+    for (const slot of teacherSlots) {
+      if (slot.active && !slot.isElective) roomSet.add(slot.classroom);
+    }
+    for (const sess of teacherSessions) {
+      roomSet.add(sess.classroom);
+    }
+    const electiveIds = new Set<string>();
+    for (const slot of teacherSlots) {
+      if (slot.active && slot.isElective && Array.isArray(slot.studentIds)) {
+        for (const id of slot.studentIds) electiveIds.add(id);
+      }
+    }
+    if (electiveIds.size > 0) {
+      for (const stu of students) {
+        if (electiveIds.has(stu.id)) roomSet.add(stu.classroom);
+      }
+    }
+    return activeClassrooms.filter((r) => roomSet.has(r));
+  }, [teacherAssignedSubjectIds, activeClassrooms, teacherSlots, teacherSessions, students]);
+
+  const teacherStudents = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return students;
+    const roomSet = new Set(teacherClassrooms);
+    const electiveIds = new Set<string>();
+    for (const slot of teacherSlots) {
+      if (slot.active && slot.isElective && Array.isArray(slot.studentIds)) {
+        for (const id of slot.studentIds) electiveIds.add(id);
+      }
+    }
+    return students.filter((s) => roomSet.has(s.classroom) || electiveIds.has(s.id));
+  }, [teacherAssignedSubjectIds, students, teacherClassrooms, teacherSlots]);
+
+  const teacherSubjectCodesSummary = useMemo(() => {
+    if (!isTeacherRole || !userProfile) return '';
+    const ids =
+      userProfile.assignedSubjects.length > 0
+        ? userProfile.assignedSubjects
+        : teacherAssignedSubjectIds
+          ? Array.from(teacherAssignedSubjectIds)
+          : [];
+    if (ids.length === 0) return '';
+    return ids.map((id) => subjects.find((s) => s.id === id)?.subjectCode || id).join(', ');
+  }, [isTeacherRole, userProfile, teacherAssignedSubjectIds, subjects]);
+
+  const visibleClassrooms = useMemo(() => {
+    if (!homeroomFilter) return activeClassrooms;
+    return activeClassrooms.filter((r) => homeroomFilter.includes(r));
+  }, [activeClassrooms, homeroomFilter]);
+
+  const visibleStudents = useMemo(() => {
+    if (!homeroomFilter) return students;
+    return students.filter((s) => homeroomFilter.includes(s.classroom));
+  }, [students, homeroomFilter]);
+
+  const visibleTelegramGroups = useMemo(() => {
+    if (!homeroomFilter) return telegramGroups;
+    return telegramGroups.filter((g) => homeroomFilter.includes(g.classroom));
+  }, [telegramGroups, homeroomFilter]);
+
+  const visibleNotifications = useMemo(() => {
+    if (!homeroomFilter) return notifications;
+    return notifications.filter((n) => homeroomFilter.includes(n.classroom));
+  }, [notifications, homeroomFilter]);
+
+  const visibleBehaviorRecords = useMemo(() => {
+    if (!homeroomFilter) return behaviorRecords;
+    return behaviorRecords.filter((r) => homeroomFilter.includes(r.classroom));
+  }, [behaviorRecords, homeroomFilter]);
+
+  const dayRecords = useMemo(
+    () => allRecords.filter((r) => r.dateKey === selectedDate),
+    [allRecords, selectedDate]
+  );
+
+  const visibleDayRecords = useMemo(() => {
+    if (!homeroomFilter) return dayRecords;
+    return dayRecords.filter((r) => homeroomFilter.includes(r.classroom));
+  }, [dayRecords, homeroomFilter]);
+
+  const teacherFlagpoleDayRecords = useMemo(() => {
+    if (!teacherAssignedSubjectIds) return dayRecords;
+    const stuIds = new Set(teacherStudents.map((s) => s.id));
+    return dayRecords.filter((r) => stuIds.has(r.studentId));
+  }, [teacherAssignedSubjectIds, dayRecords, teacherStudents]);
+
+  const currentDaySummary = useMemo(
+    () => attendanceDays.find((d) => d.dateKey === selectedDate),
+    [attendanceDays, selectedDate]
+  );
+
+  const todayTruancyCount = useMemo(() => {
+    let total = 0;
+    for (const s of classSessions) {
+      if (s.dateKey !== selectedDate || s.isCancelled) continue;
+      if (homeroomFilter && !homeroomFilter.includes(s.classroom)) continue;
+      total += s.truancyFlagCount || 0;
+    }
+    return total;
+  }, [classSessions, selectedDate, homeroomFilter]);
+
+  const seedSampleCount = useMemo(() => {
+    const seedIds = getSeedRosterIds();
+    return students.filter((s) => seedIds.has(s.id)).length;
+  }, [students]);
+
+  const allowedNavItems = useMemo(() => {
+    if (!userProfile) return [];
+    if (userProfile.role === 'advisor' || userProfile.role === 'subject_teacher') {
+      const canFallbackRollcall =
+        !hasHomeroomScope && !hasTeachingScope && userProfile.role === 'advisor';
+      const canFallbackClassRollcall =
+        !hasHomeroomScope && !hasTeachingScope && userProfile.role === 'subject_teacher';
+      return NAV_ITEMS.filter((item) => {
+        if (!item.roles.includes(userProfile.role)) return false;
+        if (item.id === 'rollcall') return hasHomeroomScope || canFallbackRollcall;
+        if (item.id === 'truancy_monitor' || item.id === 'reports') {
+          return hasHomeroomScope;
+        }
+        if (item.id === 'class_rollcall') return hasTeachingScope || canFallbackClassRollcall;
+        if (item.id === 'subject_reports') return hasTeachingScope || hasHomeroomScope;
+        return true;
+      });
+    }
+    if (userProfile.role === 'executive') {
+      return NAV_ITEMS.filter((item) => item.roles.includes(userProfile.role)).sort((a, b) => {
+        if (a.id === 'dashboard') return -1;
+        if (b.id === 'dashboard') return 1;
+        return 0;
+      });
+    }
+    return NAV_ITEMS.filter((item) => item.roles.includes(userProfile.role));
+  }, [userProfile, hasHomeroomScope, hasTeachingScope]);
+
+  // Keep activeTab valid whenever role or assigned scope changes
+  useEffect(() => {
+    if (!userProfile) return;
+    if ((userProfile.role === 'advisor' || userProfile.role === 'subject_teacher') && dataLoading) {
+      return;
+    }
+    if (!allowedNavItems.some((item) => item.id === activeTab)) {
+      setActiveTab(allowedNavItems[0]?.id || getDefaultTabForProfile(userProfile));
+    }
+  }, [userProfile, allowedNavItems, activeTab, dataLoading]);
+
+  const handlePasswordSignIn = async (usernameInput: string, password: string) => {
+    setAuthError(null);
+    setNeedsEmailProviderSetup(false);
+    try {
+      const loginEmail = usernameToAuthEmail(usernameInput);
+      await signInWithEmailAndPassword(auth, loginEmail, password);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code: string }).code) : '';
+      const cleanUser = usernameInput.trim().toLowerCase();
+      if (
+        (code === 'auth/invalid-credential' || code === 'auth/user-not-found') &&
+        !bootstrapInitialized &&
+        cleanUser === INITIAL_ADMIN_USERNAME &&
+        password.length >= 6
+      ) {
+        try {
+          await initializeFirstAdminAccount({
+            password,
+            displayName: 'ผู้ดูแลระบบหลัก',
+          });
+          setBootstrapInitialized(true);
+          return;
+        } catch (initErr) {
+          const msg =
+            initErr instanceof Error ? initErr.message : 'ไม่สามารถสร้างบัญชี Admin เริ่มต้นได้';
+          if (msg.includes('Firebase Console') || msg.includes('operation-not-allowed')) {
+            setNeedsEmailProviderSetup(true);
+          }
+          setAuthError(msg);
+          return;
+        }
+      }
+
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setAuthError(
+          'ชื่อผู้ใช้ (Username) หรือรหัสผ่านไม่ถูกต้อง — กรุณาตรวจสอบตัวพิมพ์ใหญ่-เล็ก ภาษาแป้นพิมพ์ (EN/TH) หรือให้ Admin ทดสอบรหัสผ่านในหน้าจัดการสิทธิ์'
+        );
+      } else if (code === 'auth/invalid-email') {
+        setAuthError('รูปแบบ Username ไม่ถูกต้อง (ใช้ได้เฉพาะ a-z, 0-9, ., _, -)');
+      } else if (code === 'auth/user-disabled') {
+        setAuthError('บัญชีผู้ใช้นี้ถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ');
+      } else if (code === 'auth/too-many-requests') {
+        setAuthError('พยายามเข้าสู่ระบบไม่สำเร็จหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่');
+      } else if (code === 'auth/operation-not-allowed') {
+        setNeedsEmailProviderSetup(true);
+        setAuthError(
+          'ยังไม่ได้เปิดใช้งานระบบยืนยันตัวตน Email/Password ใน Firebase Console (Authentication → Sign-in method)'
+        );
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+      }
+    }
+  };
+
+  const handleInitializeFirstAdmin = async (params: {
+    password: string;
+    displayName: string;
+  }) => {
+    setAuthError(null);
+    setNeedsEmailProviderSetup(false);
+    try {
+      await initializeFirstAdminAccount(params);
+      setBootstrapInitialized(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถสร้างบัญชี Admin เริ่มต้นได้';
+      if (msg.includes('Firebase Console') || msg.includes('operation-not-allowed')) {
+        setNeedsEmailProviderSetup(true);
+      }
+      throw err;
+    }
+  };
+
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+
+  const handleSignOutClick = () => {
+    setShowSignOutConfirm(true);
+  };
+
+  const handleConfirmSignOut = async () => {
+    setShowSignOutConfirm(false);
+    setAuthError(null);
+    await signOut(auth);
+  };
+
+  const openChangePasswordModal = () => {
+    setCurPw('');
+    setNewPw('');
+    setConfirmNewPw('');
+    setPwError(null);
+    setPwSuccess(null);
+    setShowPwFields(false);
+    setShowChangePassword(true);
+  };
+
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setPwError(null);
+    setPwSuccess(null);
+    if (!curPw) {
+      setPwError('กรุณากรอกรหัสผ่านปัจจุบัน');
+      return;
+    }
+    if (newPw.length < 6) {
+      setPwError('รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    if (newPw !== confirmNewPw) {
+      setPwError('รหัสผ่านใหม่และการยืนยันรหัสผ่านไม่ตรงกัน');
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await withSavingIndicator(() => changeOwnPassword(curPw, newPw));
+      setPwSuccess('เปลี่ยนรหัสผ่านเรียบร้อยแล้ว');
+      setCurPw('');
+      setNewPw('');
+      setConfirmNewPw('');
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนรหัสผ่านได้');
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-3 border-[#0F3D5E] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm text-slate-600">กำลังเชื่อมต่อระบบฐานข้อมูลโรงเรียนธรรมโฆสิต...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !userProfile) {
+    return (
+      <SignInScreen
+        onPasswordSignIn={handlePasswordSignIn}
+        bootstrapInitialized={bootstrapInitialized}
+        onInitializeFirstAdmin={handleInitializeFirstAdmin}
+        error={authError}
+        onClearError={() => setAuthError(null)}
+        needsEmailProviderSetup={needsEmailProviderSetup}
+      />
+    );
+  }
+
+  if (!userProfile.active) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-red-200 rounded-2xl p-8 text-center space-y-4">
+          <AlertTriangle className="w-12 h-12 text-red-600 mx-auto" />
+          <h2 className="text-lg font-bold text-slate-900">บัญชีนี้ถูกระงับการใช้งานชั่วคราว</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            บัญชี{' '}
+            <span className="font-mono text-slate-800">
+              @{userProfile.username}
+            </span>{' '}
+            ถูกปิดสิทธิ์การใช้งานโดยผู้ดูแลระบบ กรุณาติดต่อผู้ดูแลระบบ (Admin) ของโรงเรียนธรรมโฆสิต
+          </p>
+          <button
+            type="button"
+            onClick={handleSignOutClick}
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            ออกจากระบบ
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (seeding) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+          <div className="w-10 h-10 border-3 border-[#0F3D5E] border-t-transparent rounded-full animate-spin mx-auto" />
+          <h2 className="text-lg font-semibold text-slate-900">กำลังจัดเตรียมข้อมูลภาคเรียนที่ 1/2569</h2>
+          <p className="text-sm text-slate-600">
+            กำลังสร้างทะเบียนนักเรียน 6 ห้องเรียน และสถิติการเข้าเรียนย้อนหลัง 20 สัปดาห์บนฐานข้อมูล Firebase...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const activeStudents = students.filter((s) => s.active);
+  const roleMeta = ROLE_META[userProfile.role];
+  const currentNav = allowedNavItems.find((item) => item.id === activeTab) || allowedNavItems[0];
+  const canManageStructure = userProfile.role === 'admin' || userProfile.role === 'student_affairs';
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex print:block print:min-h-0 print:bg-white">
+      {/* Desktop & Landscape Tablet Sidebar */}
+      <aside className="no-print hidden lg:flex w-64 shrink-0 flex-col bg-white border-r border-slate-200 sticky top-0 h-screen">
+        <div className="p-5 border-b border-slate-200 flex items-center gap-3">
+          <img
+            src={SCHOOL_LOGO_URL}
+            alt="ตราโรงเรียนธรรมโฆสิต"
+            className="w-10 h-10 rounded-full object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-slate-900 truncate">{SCHOOL_NAME}</p>
+            <p className="text-xs text-slate-500 truncate">{SCHOOL_LOCATION}</p>
+          </div>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-3 overflow-y-auto" aria-label="เมนูหลัก">
+          {NAV_GROUP_ORDER.map((groupId) => {
+            const groupItems = allowedNavItems.filter((item) => item.group === groupId);
+            if (groupItems.length === 0) return null;
+            return (
+              <div key={groupId} className="space-y-1">
+                <p className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {NAV_GROUP_LABELS[groupId]}
+                </p>
+                {groupItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  const badgeCount =
+                    item.id === 'truancy_monitor' ? todayTruancyCount : 0;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#0F3D5E] text-white'
+                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3 truncate">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {badgeCount > 0 && (
+                        <span
+                          className={`font-mono tabular-nums text-xs px-1.5 py-0.5 rounded-md ${
+                            active ? 'bg-white/20 text-white' : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {badgeCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-200 space-y-2.5">
+          <div className="min-w-0 space-y-1.5">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${roleMeta.badgeClass}`}
+            >
+              {roleMeta.label}
+            </span>
+            <p className="text-sm font-semibold text-slate-900 truncate">{userProfile.displayName}</p>
+            <p className="text-xs text-slate-500 truncate">
+              {isTeacherRole
+                ? [
+                    userProfile.assignedRooms.length > 0
+                      ? `ห้อง ${userProfile.assignedRooms.join(', ')}`
+                      : '',
+                    teacherSubjectCodesSummary ? `วิชา ${teacherSubjectCodesSummary}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'ยังไม่ได้กำหนดห้อง/วิชา'
+                : roleMeta.scopeLabel}{' '}
+              · @{userProfile.username}
+            </p>
+          </div>
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={openChangePasswordModal}
+            className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            เปลี่ยนรหัสผ่าน
+          </button>
+          <button
+            type="button"
+            onClick={handleSignOutClick}
+            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            ออกจากระบบ
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-8 print:block print:pb-0 relative">
+        {/* Subtle Colorful Line-Art Backdrop on Phone & Tablet (< lg) */}
+        <MobileCanvasLineArtBackdrop />
+
+        {/* Top Bar (Strict 1-row contract) */}
+        <header className="no-print sticky top-0 z-30 bg-white/98 lg:bg-white/95 lg:backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-4 relative">
+          <div
+            aria-hidden="true"
+            className="lg:hidden absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#0F3D5E] via-emerald-500 to-amber-400"
+          />
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={SCHOOL_LOGO_URL}
+              alt="ตราโรงเรียนธรรมโฆสิต"
+              className="w-8 h-8 rounded-full object-contain border border-slate-200 bg-white p-0.5 lg:hidden shrink-0"
+            />
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+              {currentNav?.label || SCHOOL_NAME}
+            </h1>
+            <span
+              className={`hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg border text-xs font-semibold shrink-0 max-w-[280px] truncate ${roleMeta.badgeClass}`}
+            >
+              {roleMeta.shortLabel}
+              {isTeacherRole
+                ? (() => {
+                    const parts: string[] = [];
+                    if (userProfile.assignedRooms.length > 0) {
+                      parts.push(userProfile.assignedRooms.join(', '));
+                    }
+                    if (teacherSubjectCodesSummary) {
+                      parts.push(teacherSubjectCodesSummary);
+                    }
+                    return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
+                  })()
+                : ''}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="relative flex items-center">
+              <Calendar className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
+              <input
+                type="date"
+                value={selectedDate}
+                max={getTodayDateKey()}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedDate(e.target.value);
+                }}
+                aria-label="เลือกวันที่เช็คชื่อ"
+                className="min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-mono tabular-nums text-slate-800 focus:outline-none focus:border-[#0F3D5E]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={openChangePasswordModal}
+              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              aria-label="เปลี่ยนรหัสผ่าน"
+              title="เปลี่ยนรหัสผ่าน"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOutClick}
+              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              aria-label="ออกจากระบบ"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Active View Viewport */}
+        <main className="relative z-10 flex-1 p-3 sm:p-5 lg:p-6 max-w-7xl w-full mx-auto space-y-3.5 sm:space-y-5 print:p-0 print:max-w-none print:m-0 print:space-y-0">
+          <div className="lg:hidden flex justify-end empty:hidden">
+            <PWAInstallButton compact />
+          </div>
+          {isTeacherRole && !hasHomeroomScope && !hasTeachingScope && !dataLoading && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 flex items-start gap-3 text-amber-950">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold">
+                  บัญชีครูยังไม่ได้รับการกำหนดห้องประจำชั้นหรือรายวิชาที่สอน
+                </p>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  กรุณาแจ้งผู้ดูแลระบบ (Admin) ให้กำหนดห้องประจำชั้น (สำหรับเช็คชื่อหน้าเสาธง) หรือรายวิชาที่สอน (สำหรับเช็คชื่อในชั้นเรียน) ในหน้า &ldquo;จัดการสิทธิ์ &amp; ตั้งค่าระบบ&rdquo; เมื่อกำหนดแล้วเมนูและรายชื่อนักเรียนจะเปิดให้อัตโนมัติทันที
+                </p>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'rollcall' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              (isTeacherRole && (hasHomeroomScope || !hasTeachingScope))) && (
+              <RollCallView
+              selectedDate={selectedDate}
+              students={visibleStudents}
+              classrooms={visibleClassrooms}
+              telegramGroups={visibleTelegramGroups}
+              dayRecords={visibleDayRecords}
+              currentDaySummary={currentDaySummary}
+              loading={dataLoading}
+              isAdvisor={isTeacherRole}
+              onUpdateStatus={(student, status: AttendanceStatus, note) =>
+                withSavingIndicator(
+                  () =>
+                    saveStudentAttendance({
+                      user,
+                      teacherName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      dateKey: selectedDate,
+                      student,
+                      status,
+                      note,
+                      existingRecord: dayRecords.find((r) => r.studentId === student.id),
+                      existingDay: currentDaySummary,
+                      allActiveStudents: activeStudents,
+                      dayRecords,
+                      autoNotifyParent: status === 'absent' || status === 'late',
+                      telegramGroups,
+                    }),
+                  status
+                )
+              }
+              onConfirmDailySummary={(classroom, notifyParents) =>
+                withSavingIndicator(
+                  () =>
+                    confirmDailySummary({
+                      user,
+                      teacherName: userProfile.displayName,
+                      dateKey: selectedDate,
+                      classroom,
+                      allActiveStudents: activeStudents,
+                      dayRecords,
+                      existingDay: currentDaySummary,
+                      notifyParents,
+                      telegramGroups,
+                    }),
+                  'confirm'
+                )
+              }
+              onSendClassroomTelegramSummary={(classroom) =>
+                withSavingIndicator(
+                  () =>
+                    sendClassroomTelegramSummary({
+                      dateKey: selectedDate,
+                      classroom,
+                      students: visibleStudents,
+                      dayRecords: visibleDayRecords,
+                      telegramGroup: visibleTelegramGroups.find((g) => g.classroom === classroom),
+                    }),
+                  'line'
+                )
+              }
+            />
+          )}
+
+          {activeTab === 'dashboard' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              userProfile.role === 'executive') && (
+              <ExecutiveDashboardView
+                selectedDate={selectedDate}
+                students={students}
+                classrooms={activeClassrooms}
+                attendanceDays={attendanceDays}
+                dayRecords={dayRecords}
+                allRecords={allRecords}
+                canManageHoliday={canManageStructure}
+                executiveTelegramTitle={schoolSettings?.executiveTelegramTitle}
+                onSelectStudent={setSelectedStudentModal}
+                onSendExecutiveSummary={() =>
+                  withSavingIndicator(
+                    () =>
+                      sendExecutiveTelegramSummary({
+                        dateKey: selectedDate,
+                        students,
+                        classrooms: activeClassrooms,
+                        dayRecords,
+                        currentDaySummary,
+                        executiveChatId: schoolSettings?.executiveTelegramChatId,
+                      }),
+                    'line'
+                  )
+                }
+                onToggleHoliday={(isHoliday, holidayReason) =>
+                  withSavingIndicator(() =>
+                    toggleSchoolHoliday({
+                      user,
+                      teacherName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      dateKey: selectedDate,
+                      isHoliday,
+                      holidayReason,
+                      allActiveStudents: activeStudents,
+                      existingDay: currentDaySummary,
+                    })
+                  )
+                }
+              />
+            )}
+
+          {activeTab === 'reports' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              userProfile.role === 'executive' ||
+              (isTeacherRole && hasHomeroomScope)) && (
+              <MonthlyPdfReportView
+                students={visibleStudents}
+                attendanceDays={attendanceDays}
+                allDayRecords={allRecords}
+                notifications={visibleNotifications}
+                scopedClassrooms={homeroomFilter}
+                classrooms={visibleClassrooms}
+              />
+            )}
+
+          {activeTab === 'class_rollcall' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              (isTeacherRole && (hasTeachingScope || !hasHomeroomScope))) && (
+              <ClassRollCallView
+                selectedDate={selectedDate}
+                currentUserProfile={userProfile}
+                students={isTeacherRole ? teacherStudents : students}
+                classrooms={isTeacherRole ? teacherClassrooms : activeClassrooms}
+                subjects={teacherSubjects}
+                periods={periodConfigs}
+                timetableSlots={teacherSlots}
+                sessions={teacherSessions}
+                classRecords={teacherClassRecords}
+                flagpoleDayRecords={teacherFlagpoleDayRecords}
+                currentDaySummary={currentDaySummary}
+                behaviorIndicators={behaviorIndicators}
+                loading={dataLoading}
+                onSaveSession={(params) =>
+                  withSavingIndicator(
+                    () =>
+                      saveClassPeriodAttendance({
+                        user,
+                        actorName: userProfile.displayName,
+                        actorRole: userProfile.role,
+                        ...params,
+                      }),
+                    'confirm',
+                    'กำลังบันทึกการเช็คชื่อ...'
+                  )
+                }
+                onStatusTapEffect={(status) =>
+                  triggerColorCircleFlash(
+                    status,
+                    status === 'present'
+                      ? 'เลือก: มาเรียน'
+                      : status === 'late'
+                        ? 'เลือก: มาสาย'
+                        : status === 'leave'
+                          ? 'เลือก: ลา'
+                          : 'เลือก: ขาดเรียน'
+                  )
+                }
+                onTogglePeriodCancelled={(params) =>
+                  withSavingIndicator(() =>
+                    togglePeriodCancelled({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onRecordQuickBehavior={
+                  behaviorIndicators.length > 0
+                    ? async ({ student, indicator, note }) => {
+                        await withSavingIndicator(
+                          () =>
+                            recordStudentBehaviors({
+                              user,
+                              actorName: userProfile.displayName,
+                              actorRole: userProfile.role,
+                              dateKey: selectedDate,
+                              semesterCode:
+                                schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE,
+                              students: [student],
+                              indicator,
+                              note,
+                            }),
+                          indicator.type === 'merit' ? 'present' : 'absent'
+                        );
+                      }
+                    : undefined
+                }
+                onOpenAcademicSetup={
+                  canManageStructure ? () => setActiveTab('academic_setup') : undefined
+                }
+              />
+            )}
+
+          {activeTab === 'truancy_monitor' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              userProfile.role === 'executive' ||
+              (isTeacherRole && hasHomeroomScope)) && (
+              <TruancyMonitorView
+                selectedDate={selectedDate}
+                currentUserProfile={userProfile}
+                students={visibleStudents}
+                classrooms={visibleClassrooms}
+                periods={periodConfigs}
+                timetableSlots={timetableSlots}
+                sessions={classSessions}
+                classRecords={classRecords}
+                flagpoleDayRecords={visibleDayRecords}
+                telegramGroups={visibleTelegramGroups}
+                notifications={visibleNotifications}
+                behaviorIndicators={behaviorIndicators}
+                onSelectStudent={setSelectedStudentModal}
+                onSendTruancyAlert={(params) =>
+                  withSavingIndicator(
+                    () =>
+                      sendTruancyTelegramAlert({
+                        user,
+                        senderName: userProfile.displayName,
+                        dateKey: selectedDate,
+                        ...params,
+                      }),
+                    'line'
+                  )
+                }
+                onRecordQuickBehavior={
+                  userProfile.role !== 'executive' && behaviorIndicators.length > 0
+                    ? async ({ student, indicator, note }) => {
+                        await withSavingIndicator(
+                          () =>
+                            recordStudentBehaviors({
+                              user,
+                              actorName: userProfile.displayName,
+                              actorRole: userProfile.role,
+                              dateKey: selectedDate,
+                              semesterCode:
+                                schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE,
+                              students: [student],
+                              indicator,
+                              note,
+                            }),
+                          indicator.type === 'merit' ? 'present' : 'absent'
+                        );
+                      }
+                    : undefined
+                }
+              />
+            )}
+
+          {activeTab === 'subject_reports' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              userProfile.role === 'executive' ||
+              (isTeacherRole && (hasTeachingScope || hasHomeroomScope))) && (
+              <SubjectReport80View
+                students={
+                  isTeacherRole
+                    ? hasTeachingScope
+                      ? teacherStudents
+                      : visibleStudents
+                    : students
+                }
+                classrooms={
+                  isTeacherRole
+                    ? hasTeachingScope
+                      ? teacherClassrooms
+                      : visibleClassrooms
+                    : activeClassrooms
+                }
+                subjects={isTeacherRole && hasTeachingScope ? teacherSubjects : subjects}
+                timetableSlots={
+                  isTeacherRole && hasTeachingScope ? teacherSlots : timetableSlots
+                }
+                sessions={isTeacherRole && hasTeachingScope ? teacherSessions : classSessions}
+                classRecords={
+                  isTeacherRole && hasTeachingScope ? teacherClassRecords : classRecords
+                }
+                scopedClassrooms={
+                  isTeacherRole && !hasTeachingScope && hasHomeroomScope
+                    ? homeroomFilter
+                    : undefined
+                }
+                teacherUid={userProfile.uid}
+                teacherName={userProfile.displayName}
+                isSubjectTeacher={Boolean(isTeacherRole && hasTeachingScope)}
+                assignedSubjectIds={
+                  isTeacherRole && hasTeachingScope
+                    ? teacherAssignedSubjectIds
+                      ? Array.from(teacherAssignedSubjectIds)
+                      : userProfile.assignedSubjects
+                    : undefined
+                }
+                semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+              />
+            )}
+
+          {activeTab === 'academic_setup' &&
+            (userProfile.role === 'admin' || userProfile.role === 'student_affairs') && (
+              <AcademicSetupView
+                semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+                classrooms={activeClassrooms}
+                students={students}
+                users={allUsers}
+                periods={periodConfigs}
+                subjects={subjects}
+                timetableSlots={timetableSlots}
+                onSeedDefaultAcademic={() =>
+                  withSavingIndicator(() =>
+                    seedDefaultAcademicStructure({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      classrooms: activeClassrooms,
+                      semesterCode:
+                        schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE,
+                      existingPeriodsCount: periodConfigs.length,
+                      existingSubjectsCount: subjects.length,
+                      existingSlotsCount: timetableSlots.length,
+                    })
+                  )
+                }
+                onSavePeriod={(params) =>
+                  withSavingIndicator(() =>
+                    upsertPeriodConfig({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onSaveSubject={(params) =>
+                  withSavingIndicator(() =>
+                    upsertSubject({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onDeleteSubject={(subject) =>
+                  withSavingIndicator(() =>
+                    deleteSubject({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      subject,
+                    })
+                  )
+                }
+                onSaveTimetableSlot={(params) =>
+                  withSavingIndicator(() =>
+                    upsertTimetableSlot({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onDeleteTimetableSlot={(slot) =>
+                  withSavingIndicator(() =>
+                    deleteTimetableSlot({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      slot,
+                    })
+                  )
+                }
+              />
+            )}
+
+          {activeTab === 'students' &&
+            (userProfile.role === 'admin' || userProfile.role === 'student_affairs') && (
+              <StudentsManageView
+                students={visibleStudents}
+                classroomEntities={classrooms}
+                canManageStructure={canManageStructure}
+                scopedClassrooms={homeroomFilter}
+                onCreateStudent={(data) =>
+                  withSavingIndicator(() => createStudentWithContact({ user, ...data }))
+                }
+                onUpdateStudent={(studentId, updates) =>
+                  withSavingIndicator(() => updateStudentInfo(studentId, updates, user))
+                }
+                onFetchPrivateContact={getStudentPrivateContact}
+                onUpsertClassroom={(params) =>
+                  withSavingIndicator(() => upsertClassroom({ user, ...params }))
+                }
+                onToggleClassroom={(classroomId, active) =>
+                  withSavingIndicator(() => toggleClassroomActive(classroomId, active))
+                }
+                onSelectStudent={setSelectedStudentModal}
+                onImportExcelStudents={(rows) =>
+                  withSavingIndicator(() =>
+                    importStudentsFromExcel({
+                      user,
+                      rows,
+                      existingStudents: students,
+                      existingClassrooms: classrooms,
+                    })
+                  )
+                }
+              />
+            )}
+
+          {activeTab === 'behavior' &&
+            (userProfile.role === 'admin' ||
+              userProfile.role === 'student_affairs' ||
+              userProfile.role === 'executive') && (
+              <BehaviorManageView
+              currentUserProfile={userProfile}
+              students={visibleStudents}
+              classrooms={visibleClassrooms}
+              indicators={behaviorIndicators}
+              records={visibleBehaviorRecords}
+              selectedDate={selectedDate}
+              semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+              baseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
+              loading={dataLoading}
+              onSelectStudent={setSelectedStudentModal}
+              onRecordBehaviors={(params) =>
+                withSavingIndicator(() =>
+                  recordStudentBehaviors({
+                    user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    ...params,
+                  })
+                )
+              }
+              onDeleteRecord={(record) =>
+                withSavingIndicator(() =>
+                  deleteBehaviorRecord({
+                    user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    record,
+                  })
+                )
+              }
+              onUpsertIndicator={(params) =>
+                withSavingIndicator(() =>
+                  upsertBehaviorIndicator({
+                    user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    ...params,
+                  })
+                )
+              }
+              onToggleIndicatorActive={(indicator) =>
+                withSavingIndicator(() =>
+                  toggleBehaviorIndicatorActive({
+                    user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    indicator,
+                  })
+                )
+              }
+              onDeleteIndicator={(indicator) =>
+                withSavingIndicator(() =>
+                  deleteBehaviorIndicator({
+                    user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    indicator,
+                  })
+                )
+              }
+              onSeedDefaultIndicators={() =>
+                withSavingIndicator(() =>
+                  seedDefaultBehaviorIndicators({
+                    user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    existingIndicators: behaviorIndicators,
+                  })
+                )
+              }
+              onSaveBaseScore={
+                userProfile.role === 'admin'
+                  ? (baseScore) =>
+                      withSavingIndicator(() =>
+                        saveBehaviorBaseScoreSetting({
+                          adminUser: user,
+                          adminName: userProfile.displayName,
+                          baseScore,
+                          existing: schoolSettings,
+                        })
+                      )
+                  : undefined
+              }
+            />
+          )}
+
+          {activeTab === 'admin_users' && userProfile.role === 'admin' && (
+            <AdminAccessControlView
+              currentUserProfile={userProfile}
+              users={allUsers}
+              classrooms={activeClassrooms}
+              subjects={subjects}
+              students={students}
+              schoolSettings={schoolSettings}
+              auditLogs={auditLogs}
+              seedSampleCount={seedSampleCount}
+              onUpdateUserRole={(params) =>
+                withSavingIndicator(() => updateUserRoleAssignment({ adminUser: user, ...params }))
+              }
+              onCreatePasswordUser={(params) =>
+                withSavingIndicator(() =>
+                  createUsernamePasswordUser({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    ...params,
+                  })
+                )
+              }
+              onDeleteUser={(targetUser) =>
+                withSavingIndicator(() =>
+                  deleteStaffUserAccount({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    targetUser,
+                  })
+                )
+              }
+              onClearSeedSampleData={() =>
+                withSavingIndicator(() =>
+                  clearSeedSampleData({
+                    students,
+                    records: allRecords,
+                    notifications,
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                  })
+                )
+              }
+              onInspectLegacyDatabase={inspectLegacyDatabaseState}
+              onCleanupAndAlignDatabase={() =>
+                withSavingIndicator(() =>
+                  cleanupAndAlignDatabase({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                  })
+                )
+              }
+              onSaveSchoolSettings={(params) =>
+                withSavingIndicator(() =>
+                  saveSchoolSettings({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    existing: schoolSettings,
+                    ...params,
+                  })
+                )
+              }
+              onPromoteStudents={(params) =>
+                withSavingIndicator(() =>
+                  promoteStudentsToNextGrade({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    students,
+                    existingClassrooms: classrooms,
+                    ...params,
+                  })
+                )
+              }
+              onVerifyStaffCredentials={verifyStaffCredentials}
+              onChangeStaffPassword={(params) =>
+                withSavingIndicator(() =>
+                  changeStaffPasswordWithCurrent(params)
+                )
+              }
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Tablet Portrait / Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="แถบนำทางด้านล่าง"
+        className={`no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/98 border-t border-slate-200 h-16 grid ${
+          allowedNavItems.length > 5
+            ? 'grid-cols-5'
+            : MOBILE_GRID_COLS[allowedNavItems.length] || 'grid-cols-5'
+        }`}
+      >
+        {(allowedNavItems.length > 5 ? allowedNavItems.slice(0, 4) : allowedNavItems).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          const badgeCount =
+            item.id === 'truancy_monitor' ? todayTruancyCount : 0;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setShowMobileMenuDrawer(false);
+                setActiveTab(item.id);
+              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors cursor-pointer ${
+                active ? 'text-[#0F3D5E] font-semibold' : 'text-slate-500 font-medium hover:text-slate-800'
+              }`}
+            >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 w-8 h-0.5 rounded-full bg-[#0F3D5E]"
+                />
+              )}
+              <span
+                className={`w-9 h-7 rounded-xl flex items-center justify-center transition-colors ${
+                  active ? 'bg-[#0F3D5E]/10 text-[#0F3D5E]' : ''
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px]" />
+              </span>
+              <span className="truncate max-w-[72px]">{item.shortLabel}</span>
+              {badgeCount > 0 && (
+                <span className="absolute top-1 right-2.5 min-w-[16px] h-4 px-1 rounded-md bg-red-600 text-white text-[10px] font-mono tabular-nums flex items-center justify-center shadow-xs">
+                  {badgeCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+
+        {allowedNavItems.length > 5 && (
+          <button
+            type="button"
+            onClick={() => setShowMobileMenuDrawer((v) => !v)}
+            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors cursor-pointer ${
+              showMobileMenuDrawer || allowedNavItems.slice(4).some((i) => i.id === activeTab)
+                ? 'text-[#0F3D5E] font-semibold'
+                : 'text-slate-500 font-medium hover:text-slate-800'
+            }`}
+          >
+            {(showMobileMenuDrawer || allowedNavItems.slice(4).some((i) => i.id === activeTab)) && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-8 h-0.5 rounded-full bg-[#0F3D5E]"
+              />
+            )}
+            <span
+              className={`w-9 h-7 rounded-xl flex items-center justify-center transition-colors ${
+                showMobileMenuDrawer || allowedNavItems.slice(4).some((i) => i.id === activeTab)
+                  ? 'bg-[#0F3D5E]/10 text-[#0F3D5E]'
+                  : ''
+              }`}
+            >
+              <Menu className="w-[18px] h-[18px]" />
+            </span>
+            <span>เมนูทั้งหมด</span>
+          </button>
+        )}
+      </nav>
+
+      {/* Mobile / Portrait Tablet Overflow Menu Drawer */}
+      <AnimatePresence>
+        {showMobileMenuDrawer && allowedNavItems.length > 5 && (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            className="no-print lg:hidden fixed inset-0 z-50 bg-slate-900/55 flex items-end justify-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label="เมนูทั้งหมดของระบบ"
+            onClick={() => setShowMobileMenuDrawer(false)}
+          >
+            <motion.div
+              initial={prefersReducedMotion ? false : { y: 24, opacity: 0.95 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={prefersReducedMotion ? undefined : { y: 24, opacity: 0 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white w-full md:max-w-2xl rounded-t-3xl border-t border-slate-200 pb-8 max-h-[84vh] overflow-y-auto shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Graphic Menu Header Card */}
+              <div className="relative bg-gradient-to-r from-[#0F3D5E] via-[#134B72] to-[#0D5C63] text-white px-5 pt-3 pb-4 rounded-t-3xl overflow-hidden">
+                <MenuDrawerBannerGraphic />
+                <div className="relative z-10 space-y-3">
+                  <div className="w-10 h-1 rounded-full bg-white/40 mx-auto" aria-hidden="true" />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={SCHOOL_LOGO_URL}
+                        alt="ตราโรงเรียนธรรมโฆสิต"
+                        className="w-10 h-10 rounded-full object-contain bg-white p-0.5 shadow-sm shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold leading-tight">เมนูระบบทั้งหมด</h3>
+                        <p className="text-xs text-sky-100/90 truncate mt-0.5">
+                          {userProfile.displayName} · {roleMeta.label}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileMenuDrawer(false)}
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0"
+                      aria-label="ปิดเมนู"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-5 space-y-4">
+                {NAV_GROUP_ORDER.map((groupId) => {
+                  const groupItems = allowedNavItems.filter((item) => item.group === groupId);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={groupId} className="space-y-2">
+                      <p className="text-[11px] font-bold text-slate-500 tracking-wide">
+                        {NAV_GROUP_LABELS[groupId]}
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {groupItems.map((item) => {
+                          const Icon = item.icon;
+                          const active = activeTab === item.id;
+                          const badgeCount =
+                            item.id === 'truancy_monitor' ? todayTruancyCount : 0;
+                          return (
+                            <motion.button
+                              key={item.id}
+                              whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab(item.id);
+                                setShowMobileMenuDrawer(false);
+                              }}
+                              className={`min-h-[54px] px-3 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#0F3D5E] border-[#0F3D5E] text-white shadow-sm'
+                                  : 'bg-slate-50/80 border-slate-200 text-slate-800 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                                    active
+                                      ? 'bg-white/15 border-white/20 text-white'
+                                      : NAV_GROUP_ICON_STYLES[groupId]
+                                  }`}
+                                >
+                                  <Icon className="w-4 h-4" />
+                                </span>
+                                <span className="text-xs font-semibold leading-snug line-clamp-2">
+                                  {item.label}
+                                </span>
+                              </span>
+                              {badgeCount > 0 && (
+                                <span
+                                  className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ${
+                                    active ? 'bg-white/20 text-white' : 'bg-red-100 text-red-700'
+                                  }`}
+                                >
+                                  {badgeCount}
+                                </span>
+                              )}
+                            </motion.button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <TopCornerPastelSavingEffect
+        active={isGlobalSaving}
+        tone={globalSavingTone}
+        label={globalSavingLabel}
+      />
+
+      <StudentAttendanceModal
+        student={selectedStudentModal}
+        attendanceDays={attendanceDays}
+        allRecords={allRecords}
+        behaviorRecords={visibleBehaviorRecords}
+        behaviorBaseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
+        semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+        onClose={() => setSelectedStudentModal(null)}
+      />
+
+      {showChangePassword && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#0F3D5E]/10 text-[#0F3D5E] flex items-center justify-center">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 id="change-password-title" className="text-base font-bold text-slate-900">
+                    เปลี่ยนรหัสผ่านของคุณ
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    บัญชี @{userProfile.username}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePassword(false)}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePasswordSubmit} className="p-6 space-y-4">
+              {pwError && (
+                <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{pwError}</span>
+                </div>
+              )}
+              {pwSuccess && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{pwSuccess}</span>
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-slate-600">รหัสผ่านปัจจุบัน</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowPwFields((v) => !v)}
+                    className="text-xs text-[#0F3D5E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {showPwFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showPwFields ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                  </button>
+                </div>
+                <input
+                  type={showPwFields ? 'text' : 'password'}
+                  required
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  placeholder="กรอกรหัสผ่านปัจจุบัน"
+                  autoComplete="current-password"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F3D5E]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)
+                </label>
+                <input
+                  type={showPwFields ? 'text' : 'password'}
+                  required
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  placeholder="กรอกรหัสผ่านใหม่"
+                  autoComplete="new-password"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F3D5E]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  ยืนยันรหัสผ่านใหม่
+                </label>
+                <input
+                  type={showPwFields ? 'text' : 'password'}
+                  required
+                  value={confirmNewPw}
+                  onChange={(e) => setConfirmNewPw(e.target.value)}
+                  placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
+                  autoComplete="new-password"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F3D5E]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowChangePassword(false)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+                >
+                  ปิด
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwSaving}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0b2e47] text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
+                >
+                  {pwSaving ? 'กำลังบันทึก...' : 'บันทึกรหัสผ่านใหม่'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showSignOutConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="signout-confirm-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-6 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto">
+              <LogOut className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 id="signout-confirm-title" className="text-base font-bold text-slate-900">
+                ยืนยันการออกจากระบบ
+              </h3>
+              <p className="text-xs text-slate-600">
+                คุณต้องการออกจากระบบบัญชี <span className="font-semibold">@{userProfile.username}</span> ใช่หรือไม่?
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSignOutConfirm(false)}
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSignOut}
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-medium cursor-pointer"
+              >
+                ยืนยันออกจากระบบ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AttendanceAppContent />
+    </ErrorBoundary>
+  );
+}
