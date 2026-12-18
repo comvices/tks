@@ -25,6 +25,7 @@ import {
 import { getSlotEnrolledStudents } from '../services/classroomAttendanceService';
 import { sortStudentsByClassAndNumber } from '../utils/classrooms';
 import { Subject80Graphic } from './MobileGraphics';
+import { sanitizeSpreadsheetRows } from '../utils/sanitize';
 
 interface SubjectReport80ViewProps {
   students: Student[];
@@ -565,7 +566,7 @@ export function SubjectReport80View({
         'ร้อยละเวลาเรียน (%)': Number(row.rateLabel),
         'สถานะเกณฑ์ 80%': getTierMeta(row.tier).label,
       }));
-      const ws = XLSX.utils.json_to_sheet(sheetRows);
+      const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(sheetRows));
       ws['!cols'] = [
         { wch: 8 },
         { wch: 14 },

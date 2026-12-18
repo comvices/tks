@@ -25,7 +25,6 @@ import {
   SCHOOL_DAY_OPTIONS,
   STATUS_META,
   Student,
-  TelegramGroupConfig,
   TimetableSlot,
   UserProfile,
 } from '../types/attendance';
@@ -51,18 +50,15 @@ interface TruancyMonitorViewProps {
   sessions: ClassAttendanceSession[];
   classRecords: ClassAttendanceRecord[];
   flagpoleDayRecords: AttendanceRecord[];
-  telegramGroups: TelegramGroupConfig[];
   notifications: ParentNotification[];
   behaviorIndicators: BehaviorIndicator[];
   onSendTruancyAlert: (params: {
     student: Student;
     absentPeriods: Array<{ periodNumber: number; subjectName: string }>;
     flagpoleStatus: AttendanceStatus;
-    telegramGroup?: TelegramGroupConfig;
   }) => Promise<{
     ok: boolean;
-    telegramSent: boolean;
-    telegramText: string;
+    lineText: string;
     error?: string;
   }>;
   onRecordQuickBehavior?: (params: {
@@ -91,7 +87,6 @@ export function TruancyMonitorView({
   sessions,
   classRecords,
   flagpoleDayRecords,
-  telegramGroups,
   notifications,
   behaviorIndicators,
   onSendTruancyAlert,
@@ -186,12 +181,6 @@ export function TruancyMonitorView({
     }
     return map;
   }, [notifications, selectedDate]);
-
-  const tgByRoom = useMemo(() => {
-    const map = new Map<string, TelegramGroupConfig>();
-    for (const g of telegramGroups) map.set(g.classroom, g);
-    return map;
-  }, [telegramGroups]);
 
   // Precompute cross-check matrix row for each student
   const studentRows = useMemo(() => {
@@ -353,20 +342,18 @@ export function TruancyMonitorView({
     if (isExecutive || row.absentPeriods.length === 0) return;
     setSendingStudentId(row.student.id);
     try {
-      const tg = tgByRoom.get(row.student.classroom);
       const res = await onSendTruancyAlert({
         student: row.student,
         absentPeriods: row.absentPeriods,
         flagpoleStatus: row.flagpoleStatus,
-        telegramGroup: tg,
       });
-      const copied = res.telegramText ? await copyTextToClipboard(res.telegramText) : false;
+      const copied = res.lineText ? await copyTextToClipboard(res.lineText) : false;
       showToastMsg(
         'success',
         copied
           ? `บันทึกติดตาม ${row.student.fullName} และคัดลอกข้อความแจ้งเตือน LINE แล้ว พร้อมวางส่งทันที`
           : `บันทึกติดตาม ${row.student.fullName} ในระบบแล้ว — กดปุ่มคัดลอกด้านขวาเพื่อวางส่งใน LINE`,
-        res.telegramText
+        res.lineText
       );
     } catch (err) {
       showToastMsg(

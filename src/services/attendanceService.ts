@@ -24,7 +24,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, getSecondaryAuth, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  classifyFirestoreError,
+  db,
+  getSecondaryAuth,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
 import {
   AttendanceDay,
   AttendanceRecord,
@@ -50,8 +57,6 @@ import {
   STANDARD_GRADE_LEVELS,
   Student,
   StudentPrivateContact,
-  TelegramDispatchStatus,
-  TelegramGroupConfig,
   USERNAME_AUTH_DOMAIN,
   USERNAME_PATTERN,
   UserProfile,
@@ -267,6 +272,8 @@ export function normalizeUserProfile(raw: Record<string, unknown>): UserProfile 
     !hasValidRawUsername ||
     raw.authProvider !== 'password' ||
     'inviteDocId' in raw ||
+    'photoURL' in raw ||
+    !('createdAt' in raw) ||
     !Array.isArray(raw.assignedRooms) ||
     typeof raw.active !== 'boolean' ||
     raw.role === 'teacher' ||
@@ -295,13 +302,28 @@ export function normalizeUserProfile(raw: Record<string, unknown>): UserProfile 
 let activeAdminBootstrapPromise: Promise<UserProfile> | null = null;
 let pendingInitialAdminDisplayName = 'ผู้ดูแลระบบหลัก';
 
-export async function checkBootstrapInitialized(): Promise<boolean> {
+export interface BootstrapStatusResult {
+  status: 'initialized' | 'uninitialized' | 'error';
+  errorSummary?: ReturnType<typeof classifyFirestoreError>;
+}
+
+export async function checkBootstrapStatus(): Promise<BootstrapStatusResult> {
   try {
     const snap = await getDoc(doc(db, 'appStatus', 'bootstrap'));
-    return snap.exists() && snap.data()?.initialized === true;
-  } catch {
-    return false;
+    return {
+      status: snap.exists() && snap.data()?.initialized === true ? 'initialized' : 'uninitialized',
+    };
+  } catch (error) {
+    return {
+      status: 'error',
+      errorSummary: classifyFirestoreError(error, 'appStatus/bootstrap'),
+    };
   }
+}
+
+export async function checkBootstrapInitialized(): Promise<boolean> {
+  const res = await checkBootstrapStatus();
+  return res.status === 'initialized';
 }
 
 async function commitInitialAdminBootstrap(user: User, displayName: string): Promise<UserProfile> {
@@ -363,8 +385,8 @@ export async function initializeFirstAdminAccount(params: {
   password: string;
   displayName?: string;
 }): Promise<UserProfile> {
-  if (params.password.length < 6 || params.password.length > 128) {
-    throw new Error('รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+  if (params.password.length < 8 || params.password.length > 128) {
+    throw new Error('รหัสผ่าน Admin ต้องมีความยาวอย่างน้อย 8 ตัวอักษร');
   }
   const alreadyInitialized = await checkBootstrapInitialized();
   if (alreadyInitialized) {
@@ -412,6 +434,7 @@ export async function ensureUserAndAdmin(
   preferredDisplayName?: string
 ): Promise<UserProfile> {
   const userRef = doc(db, 'users', user.uid);
+  const adminRef = doc(db, 'admins', user.uid);
   const normalizedEmail = (user.email || '').trim().toLowerCase();
   const isInitialAdminIdentity = normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase();
 
@@ -420,15 +443,24 @@ export async function ensureUserAndAdmin(
     try {
       userSnap = await getDoc(userRef);
     } catch (readErr) {
-      if (isInitialAdminIdentity) {
-        return await commitInitialAdminBootstrap(
-          user,
-          preferredDisplayName || pendingInitialAdminDisplayName
-        );
+      const classified = classifyFirestoreError(readErr, `users/${user.uid}`);
+      if (classified.code === 'quota' || classified.code === 'offline') {
+        throw new Error(classified.message);
       }
+
+      if (isInitialAdminIdentity) {
+        const bootstrapRes = await checkBootstrapStatus();
+        if (bootstrapRes.status === 'uninitialized') {
+          return await commitInitialAdminBootstrap(
+            user,
+            preferredDisplayName || pendingInitialAdminDisplayName
+          );
+        }
+      }
+
       await signOut(auth).catch(() => {});
       throw new Error(
-        readErr instanceof Error && readErr.message.includes('permission')
+        classified.code === 'permission'
           ? 'บัญชี Username นี้ยังไม่ได้รับสิทธิ์จากผู้ดูแลระบบ หรือถูกระงับการใช้งาน กรุณาติดต่อ Admin'
           : 'ไม่พบบัญชี Username นี้ในระบบโรงเรียน หรือบัญชีถูกระงับการใช้งาน กรุณาติดต่อ Admin'
       );
@@ -438,14 +470,14 @@ export async function ensureUserAndAdmin(
       const raw = userSnap.data() as Record<string, unknown>;
       const normalized = normalizeUserProfile(raw);
 
-      // Auto-align legacy user document fields (missing username, inviteDocId, old roles/provider)
+      // Auto-align legacy user document fields (missing username, inviteDocId, photoURL, missing createdAt, old roles/provider)
       if (normalized.needsSchemaAlignment) {
         const isLegacyRole = raw.role === 'teacher' || raw.role === 'parent';
         const nextRole = isLegacyRole ? ('advisor' as const) : normalized.role;
         const nextRooms = isLegacyRole ? ([] as string[]) : normalized.assignedRooms;
         const nextAssignedRoom = isLegacyRole
           ? 'ยังไม่ได้กำหนดห้อง'
-          : formatAssignedRoomsSummary(nextRole, nextRooms);
+          : formatAssignedRoomsSummary(nextRole, nextRooms, normalized.assignedSubjects);
 
         const alignPayload: Record<string, unknown> = {
           username: normalized.username,
@@ -459,24 +491,84 @@ export async function ensureUserAndAdmin(
         if ('inviteDocId' in raw) {
           alignPayload.inviteDocId = deleteField();
         }
-        await updateDoc(userRef, alignPayload).catch(() => {});
-        return {
-          ...normalized,
-          role: nextRole,
-          assignedRoom: nextAssignedRoom,
-          assignedRooms: nextRooms,
-          needsSchemaAlignment: false,
-        };
+        if ('photoURL' in raw) {
+          alignPayload.photoURL = deleteField();
+        }
+        if (!('createdAt' in raw)) {
+          alignPayload.createdAt = serverTimestamp();
+        }
+
+        try {
+          await updateDoc(userRef, alignPayload);
+          return {
+            ...normalized,
+            role: nextRole,
+            assignedRoom: nextAssignedRoom,
+            assignedRooms: nextRooms,
+            needsSchemaAlignment: false,
+          };
+        } catch (alignErr) {
+          if (isLegacyRole) {
+            const classifiedAlign = classifyFirestoreError(alignErr, `users/${user.uid}`);
+            if (classifiedAlign.code === 'quota' || classifiedAlign.code === 'offline') {
+              throw new Error(classifiedAlign.message);
+            }
+            throw new Error(
+              'บัญชีผู้ใช้งานยังมีสิทธิ์รูปแบบเดิมในฐานข้อมูล กรุณาแจ้งผู้ดูแลระบบ (Admin) กด "ปรับปรุงฐานข้อมูล" หรือบันทึกสิทธิ์บัญชีนี้อีกครั้ง'
+            );
+          }
+        }
       }
 
       return normalized;
     }
 
     if (isInitialAdminIdentity) {
-      return await commitInitialAdminBootstrap(
-        user,
-        preferredDisplayName || pendingInitialAdminDisplayName
-      );
+      const bootstrapRes = await checkBootstrapStatus();
+      if (bootstrapRes.status === 'error' && bootstrapRes.errorSummary) {
+        throw new Error(bootstrapRes.errorSummary.message);
+      }
+      if (bootstrapRes.status === 'uninitialized') {
+        return await commitInitialAdminBootstrap(
+          user,
+          preferredDisplayName || pendingInitialAdminDisplayName
+        );
+      }
+    }
+
+    // Self-heal if user exists in admins/{uid} registry without a users/{uid} document
+    try {
+      const adminSnap = await getDoc(adminRef);
+      if (adminSnap.exists()) {
+        const derivedUsername = deriveCleanUsername({
+          uid: user.uid,
+          email: normalizedEmail,
+          username: typeof adminSnap.data()?.username === 'string' ? adminSnap.data().username : undefined,
+        });
+        const safeName = clampStr(
+          preferredDisplayName || user.displayName || 'ผู้ดูแลระบบ',
+          BLUEPRINT_LIMITS.MAX_NAME
+        );
+        const profilePayload = {
+          uid: user.uid,
+          schoolId: SCHOOL_ID,
+          username: derivedUsername,
+          displayName: safeName,
+          email: normalizedEmail || `${derivedUsername}@${USERNAME_AUTH_DOMAIN}`,
+          authProvider: 'password' as const,
+          role: 'admin' as const,
+          assignedRoom: 'ทุกห้อง',
+          assignedRooms: [] as string[],
+          assignedSubjects: [] as string[],
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(userRef, profilePayload);
+        return normalizeUserProfile(profilePayload);
+      }
+    } catch {
+      // Fall through to standard unprovisioned error
     }
 
     await signOut(auth).catch(() => {});
@@ -488,7 +580,10 @@ export async function ensureUserAndAdmin(
       error instanceof Error &&
       (error.message.includes('ไม่พบบัญชี') ||
         error.message.includes('ยังไม่ได้รับการสร้างสิทธิ์') ||
-        error.message.includes('ยังไม่ได้รับสิทธิ์'))
+        error.message.includes('ยังไม่ได้รับสิทธิ์') ||
+        error.message.includes('โควตา') ||
+        error.message.includes('เชื่อมต่อฐานข้อมูล') ||
+        error.message.includes('สิทธิ์รูปแบบเดิม'))
     ) {
       throw error;
     }
@@ -764,14 +859,10 @@ export async function saveStudentAttendance(params: {
   allActiveStudents: Student[];
   dayRecords: AttendanceRecord[];
   autoNotifyParent?: boolean;
-  telegramGroups?: TelegramGroupConfig[];
   actorRole?: UserRole;
 }): Promise<{
   notifiedParent: boolean;
-  telegramSent: boolean;
-  telegramGroupTitle?: string;
-  telegramPendingBot?: boolean;
-  telegramText?: string;
+  lineText?: string;
 }> {
   const {
     user,
@@ -788,7 +879,6 @@ export async function saveStudentAttendance(params: {
     allActiveStudents,
     dayRecords,
     autoNotifyParent = true,
-    telegramGroups = [],
   } = params;
 
   if (!BLUEPRINT_LIMITS.DATE_PATTERN.test(dateKey)) {
@@ -957,9 +1047,6 @@ export async function saveStudentAttendance(params: {
         status: notifStatus,
         message: msg,
         channel: 'app',
-        telegramGroupTitle: '',
-        telegramDispatchStatus: 'not_applicable',
-        telegramMessageId: '',
         deliveryStatus: 'sent',
         parentReply: '',
         acknowledgedAtIso: '',
@@ -989,19 +1076,13 @@ export async function saveStudentAttendance(params: {
 
   return {
     notifiedParent: shouldAutoNotify,
-    telegramSent: false,
-    telegramPendingBot: false,
-    telegramText: lineText || undefined,
+    lineText: lineText || undefined,
   };
 }
 
 export interface ConfirmDailySummaryResult {
   notifiedCount: number;
-  telegramSent: boolean;
-  telegramConfigured: boolean;
-  telegramText?: string;
-  telegramInviteUrl?: string;
-  telegramError?: string;
+  lineText?: string;
 }
 
 export async function confirmDailySummary(params: {
@@ -1013,7 +1094,6 @@ export async function confirmDailySummary(params: {
   dayRecords: AttendanceRecord[];
   existingDay?: AttendanceDay;
   notifyParents?: boolean;
-  telegramGroups?: TelegramGroupConfig[];
 }): Promise<ConfirmDailySummaryResult> {
   const {
     user,
@@ -1024,7 +1104,6 @@ export async function confirmDailySummary(params: {
     dayRecords,
     existingDay,
     notifyParents = false,
-    telegramGroups = [],
   } = params;
   const safeTeacherName = clampStr(teacherName, BLUEPRINT_LIMITS.MAX_NAME) || 'ครูประจำชั้น';
   const monthKey = dateKey.slice(0, 7);
@@ -1109,8 +1188,6 @@ export async function confirmDailySummary(params: {
   if (!notifyParents) {
     return {
       notifiedCount: 0,
-      telegramSent: false,
-      telegramConfigured: false,
     };
   }
 
@@ -1173,9 +1250,6 @@ export async function confirmDailySummary(params: {
             status: item.status,
             message: msg,
             channel: 'app',
-            telegramGroupTitle: '',
-            telegramDispatchStatus: 'not_applicable',
-            telegramMessageId: '',
             deliveryStatus: 'sent',
             parentReply: '',
             acknowledgedAtIso: '',
@@ -1204,9 +1278,7 @@ export async function confirmDailySummary(params: {
 
   return {
     notifiedCount,
-    telegramSent: false,
-    telegramConfigured: false,
-    telegramText: lineText,
+    lineText,
   };
 }
 
@@ -1217,12 +1289,8 @@ export async function sendManualParentNotification(params: {
   student: Student;
   status: 'absent' | 'late';
   customMessage: string;
-  telegramGroup?: TelegramGroupConfig;
 }): Promise<{
-  telegramSent: boolean;
-  telegramPendingBot: boolean;
-  telegramError?: string;
-  telegramText: string;
+  lineText: string;
 }> {
   const { user, teacherName, dateKey, student, status, customMessage } = params;
   const notifId = `notif_${dateKey}_${student.id}_${Date.now()}`;
@@ -1248,10 +1316,7 @@ export async function sendManualParentNotification(params: {
       parentName: clampStr(student.parentName, BLUEPRINT_LIMITS.MAX_NAME),
       status,
       message: clampStr(customMessage, BLUEPRINT_LIMITS.MAX_MESSAGE),
-      channel: 'app',
-      telegramGroupTitle: '',
-      telegramDispatchStatus: 'not_applicable',
-      telegramMessageId: '',
+      channel: 'line',
       deliveryStatus: 'sent',
       parentReply: '',
       acknowledgedAtIso: '',
@@ -1264,123 +1329,15 @@ export async function sendManualParentNotification(params: {
     handleFirestoreError(error, OperationType.CREATE, `parentNotifications/${notifId}`);
   }
 
-  return { telegramSent: false, telegramPendingBot: false, telegramText: lineText };
+  return { lineText };
 }
 
-export async function saveClassroomTelegramConfig(params: {
-  user: User;
-  classroom: string;
-  groupTitle: string;
-  chatId: string;
-  inviteUrl: string;
-  enabled: boolean;
-  notifyOnLate: boolean;
-}): Promise<TelegramGroupConfig> {
-  const parsed = parseClassroomName(params.classroom);
-  const classroomId = makeClassroomDocId(parsed.gradeLevel, parsed.roomNumber);
-  const safeClassroom = clampStr(parsed.displayName, BLUEPRINT_LIMITS.MAX_ROOM);
-  const safeTitle = clampStr(
-    params.groupTitle || `กลุ่มผู้ปกครอง ${safeClassroom}`,
-    BLUEPRINT_LIMITS.MAX_NAME
-  );
-  const safeChatId = clampStr(params.chatId, BLUEPRINT_LIMITS.MAX_CHAT_ID);
-  const safeInviteUrl = clampStr(params.inviteUrl, BLUEPRINT_LIMITS.MAX_INVITE_URL);
-
-  if (!BLUEPRINT_LIMITS.TELEGRAM_CHAT_ID_PATTERN.test(safeChatId)) {
-    throw new Error('รูปแบบ Telegram Chat ID ไม่ถูกต้อง (เช่น -1001234567890 หรือ @groupname)');
-  }
-
-  // Ensure the parent classroom document exists first (only create if missing, since advisors cannot update classrooms)
-  const classroomSnap = await getDoc(doc(db, 'classrooms', classroomId));
-  if (!classroomSnap.exists()) {
-    await upsertClassroom({
-      user: params.user,
-      gradeLevel: parsed.gradeLevel,
-      roomNumber: parsed.roomNumber,
-      active: true,
-    });
-  }
-
-  const tgRef = doc(db, 'telegramGroups', classroomId);
-  try {
-    const existing = await getDoc(tgRef);
-    if (existing.exists()) {
-      await updateDoc(tgRef, {
-        classroom: safeClassroom,
-        groupTitle: safeTitle,
-        chatId: safeChatId,
-        inviteUrl: safeInviteUrl,
-        enabled: params.enabled,
-        notifyOnLate: params.notifyOnLate,
-        lastError: '',
-        updatedAt: serverTimestamp(),
-      });
-      const existingData = existing.data() as TelegramGroupConfig;
-      return {
-        ...existingData,
-        id: classroomId,
-        classroom: safeClassroom,
-        groupTitle: safeTitle,
-        chatId: safeChatId,
-        inviteUrl: safeInviteUrl,
-        enabled: params.enabled,
-        notifyOnLate: params.notifyOnLate,
-        lastError: '',
-      };
-    }
-
-    await setDoc(tgRef, {
-      schoolId: SCHOOL_ID,
-      classroomId,
-      classroom: safeClassroom,
-      groupTitle: safeTitle,
-      chatId: safeChatId,
-      inviteUrl: safeInviteUrl,
-      enabled: params.enabled,
-      notifyOnLate: params.notifyOnLate,
-      lastTestedAtIso: '',
-      lastError: '',
-      ownerId: params.user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    return {
-      id: classroomId,
-      schoolId: SCHOOL_ID,
-      classroomId,
-      classroom: safeClassroom,
-      groupTitle: safeTitle,
-      chatId: safeChatId,
-      inviteUrl: safeInviteUrl,
-      enabled: params.enabled,
-      notifyOnLate: params.notifyOnLate,
-      lastTestedAtIso: '',
-      lastError: '',
-      ownerId: params.user.uid,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `telegramGroups/${classroomId}`);
-  }
-}
-
-export async function testClassroomTelegramGroup(
-  _config: TelegramGroupConfig
-): Promise<{ ok: boolean; configured: boolean; error?: string }> {
-  return {
-    ok: false,
-    configured: false,
-    error: 'ระบบเปลี่ยนไปใช้การคัดลอกข้อความแจ้งเตือนส่งทาง LINE แล้ว',
-  };
-}
-
-export async function sendClassroomTelegramSummary(params: {
+export async function prepareClassroomLineSummary(params: {
   dateKey: string;
   classroom: string;
   students: Student[];
   dayRecords: AttendanceRecord[];
-  telegramGroup?: TelegramGroupConfig;
-}): Promise<{ ok: boolean; configured: boolean; text: string; inviteUrl?: string; error?: string }> {
+}): Promise<{ ok: boolean; text: string; error?: string }> {
   const text = buildClassroomLineSummaryText({
     dateKey: params.dateKey,
     classroom: params.classroom,
@@ -1390,7 +1347,6 @@ export async function sendClassroomTelegramSummary(params: {
 
   return {
     ok: true,
-    configured: true,
     text,
   };
 }
@@ -1405,6 +1361,10 @@ export async function acknowledgeParentNotification(
       deliveryStatus: 'acknowledged',
       parentReply: clampStr(parentReply || 'ผู้ปกครองรับทราบข้อมูลแล้ว', BLUEPRINT_LIMITS.MAX_NOTE),
       acknowledgedAtIso: new Date().toISOString(),
+      channel: 'app',
+      telegramGroupTitle: deleteField(),
+      telegramDispatchStatus: deleteField(),
+      telegramMessageId: deleteField(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -2523,7 +2483,7 @@ export async function cleanupAndAlignDatabase(params: {
         const nextRooms = isLegacyRole ? ([] as string[]) : normalized.assignedRooms;
         const nextAssignedRoom = isLegacyRole
           ? 'ยังไม่ได้กำหนดห้อง'
-          : formatAssignedRoomsSummary(nextRole, nextRooms);
+          : formatAssignedRoomsSummary(nextRole, nextRooms, normalized.assignedSubjects);
 
         const alignPayload: Record<string, unknown> = {
           username: normalized.username,
@@ -2536,6 +2496,12 @@ export async function cleanupAndAlignDatabase(params: {
         };
         if ('inviteDocId' in raw) {
           alignPayload.inviteDocId = deleteField();
+        }
+        if ('photoURL' in raw) {
+          alignPayload.photoURL = deleteField();
+        }
+        if (!('createdAt' in raw)) {
+          alignPayload.createdAt = serverTimestamp();
         }
         await updateDoc(userDocSnap.ref, alignPayload);
         alignedUsers += 1;
@@ -2607,19 +2573,14 @@ export async function saveSchoolSettings(params: {
   adminUser: User;
   adminName: string;
   currentSemesterCode: string;
-  executiveTelegramChatId: string;
-  executiveTelegramTitle: string;
+  executiveLineGroupTitle: string;
   existing?: SchoolSettings | null;
 }): Promise<SchoolSettings> {
   const sem = clampStr(params.currentSemesterCode, 16);
   if (!BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(sem)) {
     throw new Error('รูปแบบภาคเรียนไม่ถูกต้อง (ตัวอย่างที่ถูกต้อง: 2569-1 หรือ 2569-2)');
   }
-  const chatId = clampStr(params.executiveTelegramChatId, BLUEPRINT_LIMITS.MAX_CHAT_ID);
-  if (!BLUEPRINT_LIMITS.TELEGRAM_CHAT_ID_PATTERN.test(chatId)) {
-    throw new Error('รูปแบบ Telegram Chat ID ผู้บริหารไม่ถูกต้อง');
-  }
-  const title = clampStr(params.executiveTelegramTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน', BLUEPRINT_LIMITS.MAX_NAME);
+  const title = clampStr(params.executiveLineGroupTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน', BLUEPRINT_LIMITS.MAX_NAME);
   const safeName = clampStr(params.adminName || 'ผู้ดูแลระบบ', BLUEPRINT_LIMITS.MAX_NAME);
 
   const ref = doc(db, 'schoolSettings', SCHOOL_ID);
@@ -2627,8 +2588,9 @@ export async function saveSchoolSettings(params: {
     if (params.existing) {
       await updateDoc(ref, {
         currentSemesterCode: sem,
-        executiveTelegramChatId: chatId,
-        executiveTelegramTitle: title,
+        executiveLineGroupTitle: title,
+        executiveTelegramChatId: deleteField(),
+        executiveTelegramTitle: deleteField(),
         updatedByUid: params.adminUser.uid,
         updatedByName: safeName,
         updatedAt: serverTimestamp(),
@@ -2637,8 +2599,7 @@ export async function saveSchoolSettings(params: {
       await setDoc(ref, {
         schoolId: SCHOOL_ID,
         currentSemesterCode: sem,
-        executiveTelegramChatId: chatId,
-        executiveTelegramTitle: title,
+        executiveLineGroupTitle: title,
         updatedByUid: params.adminUser.uid,
         updatedByName: safeName,
         createdAt: serverTimestamp(),
@@ -2651,7 +2612,7 @@ export async function saveSchoolSettings(params: {
       actorName: safeName,
       actorRole: 'admin',
       actionType: params.existing?.currentSemesterCode !== sem ? 'semester_change' : 'settings_update',
-      summary: `บันทึกตั้งค่าระบบ: ภาคเรียน ${sem}${chatId ? ` · กลุ่ม Telegram ผู้บริหาร (${chatId})` : ''}`,
+      summary: `บันทึกตั้งค่าระบบ: ภาคเรียน ${sem} · กลุ่ม LINE ผู้บริหาร (${title})`,
       targetLabel: sem,
     });
 
@@ -2659,8 +2620,7 @@ export async function saveSchoolSettings(params: {
       id: SCHOOL_ID,
       schoolId: SCHOOL_ID,
       currentSemesterCode: sem,
-      executiveTelegramChatId: chatId,
-      executiveTelegramTitle: title,
+      executiveLineGroupTitle: title,
       updatedByUid: params.adminUser.uid,
       updatedByName: safeName,
     };
@@ -2778,6 +2738,8 @@ export async function promoteStudentsToNextGrade(params: {
     if (settingsSnap.exists()) {
       await updateDoc(settingsRef, {
         currentSemesterCode: targetSemesterCode,
+        executiveTelegramChatId: deleteField(),
+        executiveTelegramTitle: deleteField(),
         updatedByUid: adminUser.uid,
         updatedByName: clampStr(adminName || 'ผู้ดูแลระบบ', BLUEPRINT_LIMITS.MAX_NAME),
         updatedAt: serverTimestamp(),
@@ -2786,8 +2748,7 @@ export async function promoteStudentsToNextGrade(params: {
       await setDoc(settingsRef, {
         schoolId: SCHOOL_ID,
         currentSemesterCode: targetSemesterCode,
-        executiveTelegramChatId: '',
-        executiveTelegramTitle: 'กลุ่มผู้บริหาร/กิจการนักเรียน',
+        executiveLineGroupTitle: 'กลุ่มผู้บริหาร/กิจการนักเรียน',
         updatedByUid: adminUser.uid,
         updatedByName: clampStr(adminName || 'ผู้ดูแลระบบ', BLUEPRINT_LIMITS.MAX_NAME),
         createdAt: serverTimestamp(),
@@ -2814,14 +2775,13 @@ export async function promoteStudentsToNextGrade(params: {
   }
 }
 
-export async function sendExecutiveTelegramSummary(params: {
+export async function prepareExecutiveLineSummary(params: {
   dateKey: string;
   students: Student[];
   classrooms: string[];
   dayRecords: AttendanceRecord[];
   currentDaySummary?: AttendanceDay;
-  executiveChatId?: string;
-}): Promise<{ ok: boolean; configured: boolean; text: string; error?: string }> {
+}): Promise<{ ok: boolean; text: string; error?: string }> {
   const { dateKey, students, classrooms, dayRecords, currentDaySummary } = params;
   const activeStudents = students.filter((s) => s.active);
   const recordByStudent = new Map<string, AttendanceRecord>();
@@ -2866,7 +2826,6 @@ export async function sendExecutiveTelegramSummary(params: {
   const text = lines.join('\n');
   return {
     ok: true,
-    configured: true,
     text,
   };
 }
@@ -3323,6 +3282,8 @@ export async function saveBehaviorBaseScoreSetting(params: {
     if (params.existing) {
       await updateDoc(ref, {
         behaviorBaseScore: safeBase,
+        executiveTelegramChatId: deleteField(),
+        executiveTelegramTitle: deleteField(),
         updatedByUid: params.adminUser.uid,
         updatedByName: safeName,
         updatedAt: serverTimestamp(),
@@ -3331,8 +3292,7 @@ export async function saveBehaviorBaseScoreSetting(params: {
       await setDoc(ref, {
         schoolId: SCHOOL_ID,
         currentSemesterCode: CURRENT_SEMESTER_CODE,
-        executiveTelegramChatId: '',
-        executiveTelegramTitle: 'กลุ่มผู้บริหาร/กิจการนักเรียน',
+        executiveLineGroupTitle: 'กลุ่มผู้บริหาร/กิจการนักเรียน',
         behaviorBaseScore: safeBase,
         updatedByUid: params.adminUser.uid,
         updatedByName: safeName,

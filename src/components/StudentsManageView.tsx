@@ -32,6 +32,7 @@ import {
 } from '../utils/classrooms';
 import { StudentQRCardsModal } from './StudentQRToolsModal';
 import { StudentsDirectoryGraphic } from './MobileGraphics';
+import { sanitizeSpreadsheetRows, toSafePlainStringRecord } from '../utils/sanitize';
 
 interface StudentsManageViewProps {
   students: Student[];
@@ -396,7 +397,7 @@ export function StudentsManageView({
       },
     ];
 
-    const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+    const worksheet = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(sampleRows));
     worksheet['!cols'] = [
       { wch: 15 },
       { wch: 28 },
@@ -419,9 +420,28 @@ export function StudentsManageView({
     setExcelError(null);
     setExcelFileName(file.name);
 
+    const MAX_EXCEL_FILE_BYTES = 5 * 1024 * 1024;
+    const MAX_EXCEL_ROWS = 5000;
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+      setExcelError('รองรับเฉพาะไฟล์ .xlsx, .xls หรือ .csv เท่านั้น');
+      setExcelRows([]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    if (file.size > MAX_EXCEL_FILE_BYTES) {
+      setExcelError('ไฟล์มีขนาดใหญ่เกิน 5 MB กรุณาแบ่งไฟล์หรือลดข้อมูลก่อนนำเข้า');
+      setExcelRows([]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
     try {
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
+      const workbook = XLSX.read(buffer, {
+        type: 'array',
+        cellFormula: false,
+        cellHTML: false,
+      });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) {
         setExcelError('ไม่พบแผ่นงาน (Sheet) ในไฟล์ Excel นี้');
@@ -437,12 +457,20 @@ export function StudentsManageView({
         setExcelRows([]);
         return;
       }
+      if (rawObjects.length > MAX_EXCEL_ROWS) {
+        setExcelError(`จำนวนแถวเกินขีดจำกัด (${MAX_EXCEL_ROWS} แถวต่อครั้ง)`);
+        setExcelRows([]);
+        return;
+      }
 
       const existingCodeSet = new Set(students.map((s) => s.studentCode));
       const parsedRows: ExcelImportStudentRow[] = rawObjects.map((rawObj, idx) => {
-        const normalized: Record<string, string> = {};
-        for (const [k, v] of Object.entries(rawObj)) {
-          normalized[normalizeHeaderKey(k)] = String(v ?? '').trim();
+        const safePlain = toSafePlainStringRecord(rawObj);
+        const normalized = Object.create(null) as Record<string, string>;
+        for (const [k, v] of Object.entries(safePlain)) {
+          const nk = normalizeHeaderKey(k);
+          if (!nk || nk === '__proto__' || nk === 'constructor' || nk === 'prototype') continue;
+          normalized[nk] = v;
         }
 
         const rawCode = pickCell(normalized, [
@@ -617,8 +645,18 @@ export function StudentsManageView({
   };
 
   const handleOpenContact = async (stu: Student) => {
-    const contact = await onFetchPrivateContact(stu.id);
-    setContactModal({ student: stu, contact });
+    try {
+      const contact = await onFetchPrivateContact(stu.id);
+      setContactModal({ student: stu, contact });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'ไม่สามารถดึงข้อมูลเบอร์ติดต่อผู้ปกครองได้ กรุณาลองใหม่อีกครั้ง',
+      });
+    }
   };
 
   return (

@@ -22,7 +22,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'ระบบเช็คชื่อหน้าเสาธง — โรงเรียนธรรมโฆสิต',
           short_name: 'ธรรมโฆสิต',
-          description: 'ระบบเช็คชื่อนักเรียนหน้าเสาธง แจ้งเตือน Telegram ผู้ปกครอง และรายงานผู้บริหาร โรงเรียนธรรมโฆสิต',
+          description: 'ระบบเช็คชื่อนักเรียนหน้าเสาธง แจ้งเตือนผู้ปกครอง และรายงานผู้บริหาร โรงเรียนธรรมโฆสิต',
           theme_color: '#0F3D5E',
           background_color: '#F8FAFC',
           display: 'standalone',

@@ -26,8 +26,6 @@ import {
   STATUS_META,
   Student,
   SubjectEntity,
-  TelegramDispatchStatus,
-  TelegramGroupConfig,
   TimetableSlot,
   UserRole,
 } from '../types/attendance';
@@ -843,18 +841,16 @@ export async function togglePeriodCancelled(params: {
   }
 }
 
-export async function sendTruancyTelegramAlert(params: {
+export async function sendTruancyLineAlert(params: {
   user: User;
   senderName: string;
   dateKey: string;
   student: Student;
   absentPeriods: Array<{ periodNumber: number; subjectName: string }>;
   flagpoleStatus: AttendanceStatus;
-  telegramGroup?: TelegramGroupConfig;
 }): Promise<{
   ok: boolean;
-  telegramSent: boolean;
-  telegramText: string;
+  lineText: string;
   error?: string;
 }> {
   const { user, senderName, dateKey, student, absentPeriods, flagpoleStatus } = params;
@@ -891,10 +887,7 @@ export async function sendTruancyTelegramAlert(params: {
         parentName: clampStr(student.parentName, BLUEPRINT_LIMITS.MAX_NAME),
         status: 'absent',
         message: shortMsg,
-        channel: 'app',
-        telegramGroupTitle: '',
-        telegramDispatchStatus: 'not_applicable',
-        telegramMessageId: '',
+        channel: 'line',
         deliveryStatus: 'sent',
         parentReply: '',
         acknowledgedAtIso: '',
@@ -908,5 +901,5 @@ export async function sendTruancyTelegramAlert(params: {
     handleFirestoreError(error, OperationType.WRITE, `parentNotifications/${notifId}`);
   }
 
-  return { ok: true, telegramSent: false, telegramText: lineText };
+  return { ok: true, lineText };
 }

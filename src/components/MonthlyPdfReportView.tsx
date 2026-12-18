@@ -15,6 +15,7 @@ import {
 import { sortStudentsByClassAndNumber } from '../utils/classrooms';
 import { formatThaiMonthYear, formatThaiShortDate, getTodayDateKey } from '../utils/thaiDates';
 import { ReportsPdfGraphic } from './MobileGraphics';
+import { sanitizeSpreadsheetRows } from '../utils/sanitize';
 
 interface MonthlyPdfReportViewProps {
   students: Student[];
@@ -432,7 +433,7 @@ export function MonthlyPdfReportView({
           ขาดเรียน: row.absent,
           'ร้อยละการมาเรียน (%)': Number(row.rate),
         }));
-        const ws = XLSX.utils.json_to_sheet(sheetRows);
+        const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(sheetRows));
         ws['!cols'] = [
           { wch: 14 },
           { wch: 28 },
@@ -465,7 +466,7 @@ export function MonthlyPdfReportView({
               ? Number((((d.presentCount + d.lateCount) / d.totalStudents) * 100).toFixed(1))
               : 100,
         }));
-        const ws = XLSX.utils.json_to_sheet(sheetRows);
+        const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(sheetRows));
         ws['!cols'] = [
           { wch: 18 },
           { wch: 14 },

@@ -23,7 +23,6 @@ import {
   EffectiveStudentAttendance,
   STATUS_META,
   Student,
-  TelegramGroupConfig,
 } from '../types/attendance';
 import { copyTextToClipboard } from '../services/lineNotificationService';
 import type { ConfirmDailySummaryResult } from '../services/attendanceService';
@@ -43,7 +42,6 @@ interface RollCallViewProps {
   selectedDate: string;
   students: Student[];
   classrooms: string[];
-  telegramGroups: TelegramGroupConfig[];
   dayRecords: AttendanceRecord[];
   currentDaySummary?: AttendanceDay;
   loading: boolean;
@@ -54,18 +52,15 @@ interface RollCallViewProps {
     note: string
   ) => Promise<{
     notifiedParent: boolean;
-    telegramSent: boolean;
-    telegramGroupTitle?: string;
-    telegramPendingBot?: boolean;
-    telegramText?: string;
+    lineText?: string;
   }>;
   onConfirmDailySummary: (
     classroom?: string,
     notifyParents?: boolean
   ) => Promise<ConfirmDailySummaryResult>;
-  onSendClassroomTelegramSummary: (
+  onPrepareClassroomLineSummary: (
     classroom: string
-  ) => Promise<{ ok: boolean; configured: boolean; text: string; inviteUrl?: string; error?: string }>;
+  ) => Promise<{ ok: boolean; text: string; error?: string }>;
 }
 
 interface ToastState {
@@ -104,14 +99,13 @@ export function RollCallView({
   selectedDate,
   students,
   classrooms,
-  telegramGroups,
   dayRecords,
   currentDaySummary,
   loading,
   isAdvisor = false,
   onUpdateStatus,
   onConfirmDailySummary,
-  onSendClassroomTelegramSummary,
+  onPrepareClassroomLineSummary,
 }: RollCallViewProps) {
   const prefersReducedMotion = useReducedMotion();
 
@@ -325,13 +319,13 @@ export function RollCallView({
     try {
       const res = await onUpdateStatus(item.student, nextStatus, item.note);
       triggerPopEffect(item.student.id, nextStatus);
-      if (res.notifiedParent && res.telegramText) {
-        const copied = await copyTextToClipboard(res.telegramText);
+      if (res.notifiedParent && res.lineText) {
+        const copied = await copyTextToClipboard(res.lineText);
         showToast(
           copied
             ? `บันทึก${STATUS_META[nextStatus].label}: ${item.student.fullName} และคัดลอกข้อความแจ้งเตือน LINE แล้ว`
             : `บันทึก${STATUS_META[nextStatus].label}: ${item.student.fullName} แล้ว — กดปุ่มเพื่อคัดลอกส่งทาง LINE`,
-          { copyText: res.telegramText }
+          { copyText: res.lineText }
         );
       } else {
         showToast(`เช็คชื่อ ${item.student.fullName}: "${STATUS_META[nextStatus].label}" เรียบร้อย`);
@@ -393,7 +387,7 @@ export function RollCallView({
     try {
       const res = await onConfirmDailySummary(activeSelectedRoom || undefined, shouldNotify);
       const roomLabel = activeSelectedRoom ? `ห้อง ${activeSelectedRoom}` : 'ทั้งโรงเรียน';
-      const lineSummaryText = res.telegramText;
+      const lineSummaryText = res.lineText;
 
       let copied = false;
       if (shouldNotify && lineSummaryText) {
@@ -447,7 +441,7 @@ export function RollCallView({
     if (!activeSelectedRoom) return;
     setSendingRoomSummary(true);
     try {
-      const res = await onSendClassroomTelegramSummary(activeSelectedRoom);
+      const res = await onPrepareClassroomLineSummary(activeSelectedRoom);
       const copied = res.text ? await copyTextToClipboard(res.text) : false;
       showToast(
         copied

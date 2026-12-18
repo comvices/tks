@@ -24,6 +24,7 @@ import {
   SCHOOL_NAME,
 } from '../types/attendance';
 import schoolCourtyardImg from '../assets/images/school_courtyard_1794552101083.jpg';
+import { generateStrongStaffPassword } from '../utils/sanitize';
 
 interface SignInScreenProps {
   onPasswordSignIn: (username: string, password: string) => Promise<void>;
@@ -32,6 +33,12 @@ interface SignInScreenProps {
   error: string | null;
   onClearError?: () => void;
   needsEmailProviderSetup?: boolean;
+  connectionWarning?: {
+    title: string;
+    message: string;
+    upgradeUrl?: string;
+  } | null;
+  onRetryConnection?: () => void;
 }
 
 /**
@@ -256,24 +263,31 @@ export function SignInScreen({
   error,
   onClearError,
   needsEmailProviderSetup = false,
+  connectionWarning = null,
+  onRetryConnection,
 }: SignInScreenProps) {
   const prefersReducedMotion = useReducedMotion();
   const [passwordLoading, setPasswordLoading] = useState(false);
-  const [username, setUsername] = useState(bootstrapInitialized ? '' : 'admin');
-  const [password, setPassword] = useState(bootstrapInitialized ? '' : 'admin@1234');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedConsoleUrl, setCopiedConsoleUrl] = useState(false);
 
-  // One-time initial Admin setup state
-  const [setupMode] = useState(false);
+  // One-time initial Admin setup state (user chooses strong password, no hardcoded defaults)
+  const [setupMode, setSetupMode] = useState(!bootstrapInitialized);
   const [adminDisplayName, setAdminDisplayName] = useState('ผู้ดูแลระบบหลัก');
-  const [adminPassword, setAdminPassword] = useState('admin@1234');
-  const [showAdminPassword, setShowAdminPassword] = useState(true);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [copiedCreds, setCopiedCreds] = useState(false);
   const [initializingAdmin, setInitializingAdmin] = useState(false);
 
-  const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+  const safeProjectId = /^[a-z0-9-]+$/.test(firebaseConfig.projectId)
+    ? firebaseConfig.projectId
+    : '';
+  const firebaseProvidersUrl = safeProjectId
+    ? `https://console.firebase.google.com/project/${encodeURIComponent(safeProjectId)}/authentication/providers`
+    : 'https://console.firebase.google.com/';
   const hasThaiInUsername = /[ก-๙]/.test(username);
   const hasThaiInPassword = /[ก-๙]/.test(password);
 
@@ -303,30 +317,6 @@ export function SignInScreen({
     }
   };
 
-  const handleQuickAdminLogin = async () => {
-    setLocalError(null);
-    setPasswordLoading(true);
-    try {
-      await onInitializeFirstAdmin({
-        password: 'admin@1234',
-        displayName: 'ผู้ดูแลระบบหลัก',
-      });
-    } catch (initErr) {
-      const msg = initErr instanceof Error ? initErr.message : '';
-      if (msg.includes('มีบัญชี Admin เริ่มต้นอยู่แล้ว')) {
-        try {
-          await onPasswordSignIn('admin', 'admin@1234');
-        } catch (err) {
-          setLocalError(err instanceof Error ? err.message : 'ไม่สามารถเข้าสู่ระบบด้วย Admin ได้');
-        }
-      } else {
-        setLocalError(msg || 'ไม่สามารถเข้าสู่ระบบด้วย Admin ได้');
-      }
-    } finally {
-      setPasswordLoading(false);
-    }
-  };
-
   const handleCopyConsoleUrl = async () => {
     try {
       await navigator.clipboard.writeText(firebaseProvidersUrl);
@@ -338,13 +328,14 @@ export function SignInScreen({
   };
 
   const handleGenerateAdminPassword = () => {
-    setAdminPassword('admin@1234');
+    setAdminPassword(generateStrongStaffPassword(12));
     setShowAdminPassword(true);
     setCopiedCreds(false);
   };
 
   const handleCopyAdminCreds = async () => {
-    const text = `ระบบเช็คชื่อหน้าเสาธง ${SCHOOL_NAME}\nURL: ${window.location.origin}\nUsername: admin\nPassword: admin@1234`;
+    if (!adminPassword) return;
+    const text = `ระบบเช็คชื่อหน้าเสาธง ${SCHOOL_NAME}\nURL: ${window.location.origin}\nUsername: ${INITIAL_ADMIN_USERNAME}\nPassword: ${adminPassword}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCreds(true);
@@ -357,8 +348,12 @@ export function SignInScreen({
   const handleInitialAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
-    if (adminPassword.length < 6) {
-      setLocalError('กรุณากำหนดรหัสผ่าน Admin อย่างน้อย 6 ตัวอักษร');
+    if (adminPassword.length < 8) {
+      setLocalError('กรุณากำหนดรหัสผ่าน Admin อย่างน้อย 8 ตัวอักษร (แนะนำให้มีตัวพิมพ์ใหญ่ เล็ก ตัวเลข และสัญลักษณ์)');
+      return;
+    }
+    if (/[ก-๙]/.test(adminPassword)) {
+      setLocalError('รหัสผ่านต้องเป็นภาษาอังกฤษหรือตัวเลขเท่านั้น');
       return;
     }
     setInitializingAdmin(true);
@@ -367,7 +362,6 @@ export function SignInScreen({
         password: adminPassword,
         displayName: adminDisplayName,
       });
-      await onPasswordSignIn('admin', adminPassword);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'ไม่สามารถสร้างบัญชี Admin เริ่มต้นได้');
     } finally {
@@ -523,6 +517,39 @@ export function SignInScreen({
             </div>
 
             <div className="space-y-4 rounded-2xl border border-slate-200/80 bg-white/95 p-4 sm:p-5 md:p-6 shadow-[0_8px_28px_rgba(15,61,94,0.06)] lg:bg-slate-50/60 lg:shadow-none lg:border-slate-200">
+              {connectionWarning && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2 leading-relaxed"
+                >
+                  <p className="font-bold text-amber-900">{connectionWarning.title}</p>
+                  <p>{connectionWarning.message}</p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {onRetryConnection && (
+                      <button
+                        type="button"
+                        onClick={onRetryConnection}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        ลองเชื่อมต่อฐานข้อมูลใหม่
+                      </button>
+                    )}
+                    {connectionWarning.upgradeUrl && (
+                      <a
+                        href={connectionWarning.upgradeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        เปิด Firebase Console
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {displayError && (
                 <div
                   role="alert"
@@ -548,7 +575,7 @@ export function SignInScreen({
                     <li>
                       เปิดสวิตช์ <strong>Enable</strong> (ตัวบน) แล้วกด <strong>Save</strong>
                     </li>
-                    <li>กลับมาที่หน้านี้แล้วกดปุ่มเข้าสู่ระบบด้วย <strong>admin / admin@1234</strong> ได้ทันที</li>
+                    <li>กลับมาที่หน้านี้แล้วสร้างรหัสผ่านหรือเข้าสู่ระบบด้วยบัญชี <strong>admin</strong> ได้ทันที</li>
                   </ol>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <a
@@ -582,25 +609,20 @@ export function SignInScreen({
               )}
 
               {!bootstrapInitialized && !showingSetup && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <Sparkles className="w-5 h-5 text-indigo-700 shrink-0 mt-0.5" />
-                    <div className="text-xs text-indigo-950 leading-relaxed space-y-1">
-                      <p className="font-bold text-sm">เข้าสู่ระบบด้วย Admin (เริ่มต้นระบบ)</p>
-                      <p>
-                        Username: <span className="font-mono font-bold">admin</span> · Password:{' '}
-                        <span className="font-mono font-bold">admin@1234</span>
-                      </p>
-                    </div>
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-indigo-950">
+                    <Sparkles className="w-4 h-4 text-indigo-700 shrink-0" />
+                    <span>ยังไม่พบบัญชีผู้ดูแลระบบเริ่มต้น</span>
                   </div>
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={handleQuickAdminLogin}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    onClick={() => {
+                      setLocalError(null);
+                      setSetupMode(true);
+                    }}
+                    className="text-xs font-semibold text-indigo-700 hover:underline whitespace-nowrap cursor-pointer"
                   >
-                    <ShieldCheck className="w-4 h-4" />
-                    {busy ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วย Admin (admin / admin@1234)'}
+                    ตั้งค่า Admin ครั้งแรก
                   </button>
                 </div>
               )}
@@ -644,7 +666,7 @@ export function SignInScreen({
                         htmlFor="init-admin-password"
                         className="text-xs font-semibold text-slate-700"
                       >
-                        รหัสผ่าน Admin
+                        ตั้งรหัสผ่าน Admin (อย่างน้อย 8 ตัวอักษร)
                       </label>
                       <button
                         type="button"
@@ -652,7 +674,7 @@ export function SignInScreen({
                         className="text-xs font-medium text-[#0F3D5E] hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
                         <RefreshCw className="w-3 h-3" />
-                        ใช้ admin@1234
+                        สุ่มรหัสผ่านปลอดภัย
                       </button>
                     </div>
                     <div className="relative">
@@ -661,12 +683,12 @@ export function SignInScreen({
                         id="init-admin-password"
                         type={showAdminPassword ? 'text' : 'password'}
                         required
-                        minLength={6}
+                        minLength={8}
                         maxLength={128}
                         disabled={busy}
                         value={adminPassword}
                         onChange={(e) => setAdminPassword(e.target.value)}
-                        placeholder="admin@1234"
+                        placeholder="กำหนดรหัสผ่านอย่างน้อย 8 ตัวอักษร"
                         className="w-full min-h-[48px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/15 focus:border-[#0F3D5E]"
                       />
                       <button
@@ -680,23 +702,25 @@ export function SignInScreen({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleCopyAdminCreds}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    {copiedCreds ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                        คัดลอกรหัสผ่าน admin@1234 แล้ว
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        คัดลอกข้อมูลเข้าสู่ระบบ
-                      </>
-                    )}
-                  </button>
+                  {adminPassword.length >= 8 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyAdminCreds}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedCreds ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          คัดลอกข้อมูลเข้าสู่ระบบแล้ว
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          คัดลอกข้อมูลเข้าสู่ระบบเก็บไว้
+                        </>
+                      )}
+                    </button>
+                  )}
 
                   <button
                     type="submit"
@@ -707,8 +731,19 @@ export function SignInScreen({
                     <span>
                       {initializingAdmin
                         ? 'กำลังสร้างบัญชี Admin...'
-                        : 'ยืนยันและเข้าสู่ระบบด้วย admin@1234'}
+                        : 'สร้างบัญชี Admin และเข้าสู่ระบบ'}
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalError(null);
+                      setSetupMode(false);
+                    }}
+                    className="w-full text-center text-xs font-medium text-slate-500 hover:text-[#0F3D5E] py-1 cursor-pointer"
+                  >
+                    มีบัญชีอยู่แล้ว? กลับไปหน้าเข้าสู่ระบบ
                   </button>
                 </form>
               ) : (

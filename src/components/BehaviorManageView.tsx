@@ -36,6 +36,7 @@ import {
 import { sortStudentsByClassAndNumber } from '../utils/classrooms';
 import { formatThaiShortDate, getTodayDateKey } from '../utils/thaiDates';
 import { BehaviorBalanceGraphic } from './MobileGraphics';
+import { sanitizeSpreadsheetRows } from '../utils/sanitize';
 
 interface BehaviorManageViewProps {
   currentUserProfile: UserProfile;
@@ -589,8 +590,8 @@ export function BehaviorManageView({
     }));
 
     const wb = XLSX.utils.book_new();
-    const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-    const wsLogs = XLSX.utils.json_to_sheet(logRows);
+    const wsSummary = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(summaryRows));
+    const wsLogs = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(logRows));
     XLSX.utils.book_append_sheet(wb, wsSummary, 'คะแนนรายบุคคล');
     XLSX.utils.book_append_sheet(wb, wsLogs, 'ประวัติบันทึกพฤติกรรม');
     XLSX.writeFile(wb, `พฤติกรรมนักเรียน_${semesterFilter}_${getTodayDateKey()}.xlsx`);

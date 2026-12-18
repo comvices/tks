@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { sanitizeErrorMessageForUi } from '../utils/sanitize';
 
 interface State {
   hasError: boolean;
@@ -15,7 +16,7 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Stat
   static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      errorMessage: error.message || 'เกิดข้อผิดพลาดที่ไม่คาดคิดในการเชื่อมต่อข้อมูล',
+      errorMessage: sanitizeErrorMessageForUi(error.message),
     };
   }
 

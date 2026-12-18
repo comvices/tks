@@ -42,10 +42,9 @@ interface ExecutiveDashboardViewProps {
   allRecords?: AttendanceRecord[];
   canManageHoliday?: boolean;
   onToggleHoliday?: (isHoliday: boolean, reason: string) => Promise<void>;
-  executiveTelegramTitle?: string;
+  executiveLineGroupTitle?: string;
   onSendExecutiveSummary?: () => Promise<{
     ok: boolean;
-    configured: boolean;
     text: string;
     error?: string;
   }>;
@@ -61,7 +60,7 @@ export function ExecutiveDashboardView({
   allRecords = [],
   canManageHoliday = false,
   onToggleHoliday,
-  executiveTelegramTitle,
+  executiveLineGroupTitle,
   onSendExecutiveSummary,
   onSelectStudent,
 }: ExecutiveDashboardViewProps) {
@@ -98,9 +97,9 @@ export function ExecutiveDashboardView({
 
   const [holidayReasonInput, setHolidayReasonInput] = useState('');
   const [savingHoliday, setSavingHoliday] = useState(false);
-  const [sendingExecTg, setSendingExecTg] = useState(false);
+  const [sendingExecSummary, setSendingExecSummary] = useState(false);
   const [copiedExecText, setCopiedExecText] = useState(false);
-  const [execTgFeedback, setExecTgFeedback] = useState<{
+  const [execSummaryFeedback, setExecSummaryFeedback] = useState<{
     ok: boolean;
     message: string;
     text?: string;
@@ -334,7 +333,7 @@ export function ExecutiveDashboardView({
         setHolidayReasonInput('');
       }
     } catch {
-      setExecTgFeedback({
+      setExecSummaryFeedback({
         ok: false,
         message: 'ไม่สามารถอัปเดตสถานะวันหยุดได้ กรุณาตรวจสอบสิทธิ์หรือลองใหม่อีกครั้ง',
       });
@@ -345,27 +344,27 @@ export function ExecutiveDashboardView({
 
   const handleSendExecSummary = async () => {
     if (!onSendExecutiveSummary) return;
-    setSendingExecTg(true);
-    setExecTgFeedback(null);
+    setSendingExecSummary(true);
+    setExecSummaryFeedback(null);
     setCopiedExecText(false);
     try {
       const res = await onSendExecutiveSummary();
       const copied = res.text ? await copyTextToClipboard(res.text) : false;
       setCopiedExecText(copied);
-      setExecTgFeedback({
+      setExecSummaryFeedback({
         ok: true,
         message: copied
-          ? `คัดลอกสรุปยอดเข้าแถวประจำวันที่ ${formatThaiShortDate(selectedDate)} ลงคลิปบอร์ดแล้ว — พร้อมวางส่งในกลุ่ม LINE "${executiveTelegramTitle || 'ผู้บริหาร/กิจการนักเรียน'}"`
+          ? `คัดลอกสรุปยอดเข้าแถวประจำวันที่ ${formatThaiShortDate(selectedDate)} ลงคลิปบอร์ดแล้ว — พร้อมวางส่งในกลุ่ม LINE "${executiveLineGroupTitle || 'ผู้บริหาร/กิจการนักเรียน'}"`
           : `สร้างสรุปยอดเข้าแถวประจำวันที่ ${formatThaiShortDate(selectedDate)} แล้ว กรุณากดปุ่มคัดลอกด้านข้างเพื่อส่งทาง LINE`,
         text: res.text,
       });
     } catch {
-      setExecTgFeedback({
+      setExecSummaryFeedback({
         ok: false,
         message: 'เกิดข้อผิดพลาดระหว่างจัดเตรียมข้อความสรุป กรุณาลองใหม่อีกครั้ง',
       });
     } finally {
-      setSendingExecTg(false);
+      setSendingExecSummary(false);
     }
   };
 
@@ -396,34 +395,34 @@ export function ExecutiveDashboardView({
           </div>
           <button
             type="button"
-            disabled={sendingExecTg}
+            disabled={sendingExecSummary}
             onClick={handleSendExecSummary}
             className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer whitespace-nowrap"
           >
             <Copy className="w-4 h-4" />
-            {sendingExecTg ? 'กำลังจัดเตรียมข้อความ...' : 'คัดลอกสรุปส่ง LINE ผู้บริหาร'}
+            {sendingExecSummary ? 'กำลังจัดเตรียมข้อความ...' : 'คัดลอกสรุปส่ง LINE ผู้บริหาร'}
           </button>
         </div>
       )}
 
-      {execTgFeedback && (
+      {execSummaryFeedback && (
         <div
           role="status"
           className={`rounded-2xl border p-4 text-xs sm:text-sm space-y-2.5 ${
-            execTgFeedback.ok
+            execSummaryFeedback.ok
               ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
               : 'border-sky-200 bg-sky-50 text-sky-950'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium">{execTgFeedback.message}</span>
+            <span className="font-medium">{execSummaryFeedback.message}</span>
             <div className="flex items-center gap-2">
-              {execTgFeedback.text && (
+              {execSummaryFeedback.text && (
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!execTgFeedback.text) return;
-                    const copied = await copyTextToClipboard(execTgFeedback.text);
+                    if (!execSummaryFeedback.text) return;
+                    const copied = await copyTextToClipboard(execSummaryFeedback.text);
                     setCopiedExecText(copied);
                     if (copied) {
                       window.setTimeout(() => setCopiedExecText(false), 2500);
@@ -437,16 +436,16 @@ export function ExecutiveDashboardView({
               )}
               <button
                 type="button"
-                onClick={() => setExecTgFeedback(null)}
+                onClick={() => setExecSummaryFeedback(null)}
                 className="text-xs font-medium hover:underline cursor-pointer"
               >
                 ปิด
               </button>
             </div>
           </div>
-          {execTgFeedback.text && (
+          {execSummaryFeedback.text && (
             <pre className="whitespace-pre-wrap font-sans text-xs bg-white/90 border border-emerald-200/80 rounded-xl p-3 text-slate-800 leading-relaxed">
-              {execTgFeedback.text}
+              {execSummaryFeedback.text}
             </pre>
           )}
         </div>

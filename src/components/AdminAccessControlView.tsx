@@ -39,6 +39,7 @@ import {
 } from '../types/attendance';
 import { computeNextGradeLevel } from '../services/attendanceService';
 import { parseClassroomName } from '../utils/classrooms';
+import { generateStrongStaffPassword } from '../utils/sanitize';
 import { AdminControlGraphic } from './MobileGraphics';
 
 interface AdminAccessControlViewProps {
@@ -82,8 +83,7 @@ interface AdminAccessControlViewProps {
   }>;
   onSaveSchoolSettings?: (params: {
     currentSemesterCode: string;
-    executiveTelegramChatId: string;
-    executiveTelegramTitle: string;
+    executiveLineGroupTitle: string;
   }) => Promise<SchoolSettings>;
   onPromoteStudents?: (params: {
     targetSemesterCode: string;
@@ -324,9 +324,8 @@ export function AdminAccessControlView({
   const [semCode, setSemCode] = useState(
     schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE
   );
-  const [execChatId, setExecChatId] = useState(schoolSettings?.executiveTelegramChatId || '');
   const [execTitle, setExecTitle] = useState(
-    schoolSettings?.executiveTelegramTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน'
+    schoolSettings?.executiveLineGroupTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน'
   );
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -346,8 +345,7 @@ export function AdminAccessControlView({
   useEffect(() => {
     if (schoolSettings) {
       setSemCode(schoolSettings.currentSemesterCode || CURRENT_SEMESTER_CODE);
-      setExecChatId(schoolSettings.executiveTelegramChatId || '');
-      setExecTitle(schoolSettings.executiveTelegramTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน');
+      setExecTitle(schoolSettings.executiveLineGroupTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน');
       setTargetPromoteSem(computeSuggestedNextSemester(schoolSettings.currentSemesterCode || CURRENT_SEMESTER_CODE));
     }
   }, [schoolSettings]);
@@ -668,8 +666,7 @@ export function AdminAccessControlView({
     try {
       await onSaveSchoolSettings({
         currentSemesterCode: semCode.trim(),
-        executiveTelegramChatId: execChatId.trim(),
-        executiveTelegramTitle: execTitle.trim(),
+        executiveLineGroupTitle: execTitle.trim(),
       });
       setBanner({
         type: 'success',
@@ -717,12 +714,7 @@ export function AdminAccessControlView({
   };
 
   const generateRandomPassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-    let pw = 'Dmk@';
-    for (let i = 0; i < 5; i++) {
-      pw += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    setNewPassword(pw);
+    setNewPassword(generateStrongStaffPassword(12));
     setShowNewPassword(true);
   };
 
@@ -975,7 +967,7 @@ export function AdminAccessControlView({
                         maxLength={128}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="เช่น Dmk@1234"
+                        placeholder="กำหนดรหัสผ่านอย่างน้อย 6–8 ตัวอักษร"
                         className="w-full min-h-[44px] pl-3 pr-9 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono text-sm focus:outline-none focus:border-[#0F3D5E]"
                       />
                       <button

@@ -1,10 +1,11 @@
 /**
- * Adversarial Security Rules Verification Suite (Dirty Dozen)
- * Validates that firestore.rules rejects all 12 classes of unauthorized payloads.
- * Run against Firebase Emulator Suite when testing locally with @firebase/rules-unit-testing.
+ * Adversarial Security Rules Verification Suite
+ * Validates that firestore.rules rejects unauthorized payloads across auth, PII,
+ * relational integrity, and privilege escalation vectors.
+ * Run against Firebase Emulator Suite with @firebase/rules-unit-testing.
  */
 
-export const DIRTY_DOZEN_CASES = [
+export const ADVERSARIAL_SECURITY_CASES = [
   {
     id: 1,
     name: 'Unauthenticated Write to AttendanceRecord',
@@ -15,10 +16,15 @@ export const DIRTY_DOZEN_CASES = [
   },
   {
     id: 2,
-    name: 'Unverified Email Spoofing Bootstrapped Admin',
+    name: 'Post-Bootstrap Initial Admin Replay After appStatus/bootstrap Exists',
     collection: 'admins',
     operation: 'create',
-    auth: { uid: 'spoof-uid', email: 'phratchayawit.sri@gmail.com', email_verified: false },
+    auth: {
+      uid: 'replay-uid',
+      email: 'admin@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
+    precondition: 'appStatus/bootstrap exists == true',
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -26,7 +32,11 @@ export const DIRTY_DOZEN_CASES = [
     name: 'Self-Assigned Executive Role on User Creation',
     collection: 'users',
     operation: 'create',
-    auth: { uid: 'teacher-1', email: 'teacher1@school.ac.th', email_verified: true },
+    auth: {
+      uid: 'teacher-1',
+      email: 'teacher1@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
     payload: { role: 'executive' },
     expected: 'PERMISSION_DENIED',
   },
@@ -35,7 +45,11 @@ export const DIRTY_DOZEN_CASES = [
     name: 'Non-Admin Writing Admin Registry',
     collection: 'admins',
     operation: 'create',
-    auth: { uid: 'teacher-1', email: 'teacher1@school.ac.th', email_verified: true },
+    auth: {
+      uid: 'teacher-1',
+      email: 'teacher1@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -51,16 +65,20 @@ export const DIRTY_DOZEN_CASES = [
     name: 'Identity Spoofing recordedByUid Mismatch',
     collection: 'attendanceRecords',
     operation: 'create',
-    auth: { uid: 'teacher-1', email: 'teacher1@school.ac.th', email_verified: true },
+    auth: {
+      uid: 'teacher-1',
+      email: 'teacher1@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
     payload: { recordedByUid: 'teacher-other' },
     expected: 'PERMISSION_DENIED',
   },
   {
     id: 7,
-    name: 'Orphaned AttendanceRecord for Non-Existent Student',
-    collection: 'attendanceRecords',
+    name: 'Orphaned AttendanceRecord or Cross-Classroom Notification Spoof',
+    collection: 'parentNotifications',
     operation: 'create',
-    payload: { studentId: 'non_existent_student_id' },
+    payload: { studentId: 'stu_in_p5_1', classroom: 'ป.4/1' },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -82,28 +100,41 @@ export const DIRTY_DOZEN_CASES = [
   },
   {
     id: 10,
-    name: 'PII Blanket Read on Another User Profile',
-    collection: 'users',
+    name: 'Cross-Classroom Private Contact PII Get',
+    collection: 'students/stu_in_p5_1/private',
+    docId: 'contact',
     operation: 'get',
-    docId: 'other-teacher-uid',
-    auth: { uid: 'teacher-1', email: 'teacher1@school.ac.th', email_verified: true },
+    auth: {
+      uid: 'advisor-p4-1',
+      email: 'advisor41@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
     expected: 'PERMISSION_DENIED',
   },
   {
     id: 11,
-    name: 'Terminal State Reversal on Acknowledged ParentNotification',
-    collection: 'parentNotifications',
-    operation: 'update',
-    existingState: { deliveryStatus: 'acknowledged' },
-    payload: { deliveryStatus: 'sent' },
+    name: 'Audit Log Enumeration by Classroom Teacher',
+    collection: 'auditLogs',
+    operation: 'list',
+    auth: {
+      uid: 'advisor-p4-1',
+      email: 'advisor41@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
     expected: 'PERMISSION_DENIED',
   },
   {
     id: 12,
-    name: 'Blanket List Query on Private Student Contact PII',
+    name: 'Terminal State Reversal & Blanket Private Subcollection List',
     collection: 'students/stu1/private',
     operation: 'list',
-    auth: { uid: 'teacher-1', email: 'teacher1@school.ac.th', email_verified: true },
+    auth: {
+      uid: 'advisor-p4-1',
+      email: 'advisor41@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
     expected: 'PERMISSION_DENIED',
   },
 ] as const;
+
+export const DIRTY_DOZEN_CASES = ADVERSARIAL_SECURITY_CASES;

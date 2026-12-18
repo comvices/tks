@@ -504,21 +504,8 @@
         },
         "channel": {
           "type": "string",
-          "enum": ["app", "telegram_group"],
+          "enum": ["app", "line"],
           "maxLength": 24
-        },
-        "telegramGroupTitle": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "telegramDispatchStatus": {
-          "type": "string",
-          "enum": ["delivered", "pending_bot", "failed", "not_applicable"],
-          "maxLength": 24
-        },
-        "telegramMessageId": {
-          "type": "string",
-          "maxLength": 64
         },
         "deliveryStatus": {
           "type": "string",
@@ -628,87 +615,9 @@
         "updatedAt"
       ]
     },
-    "TelegramGroupConfig": {
-      "title": "TelegramGroupConfig",
-      "description": "Per-classroom Telegram parent group configuration for Dhammakhosit School.",
-      "type": "object",
-      "properties": {
-        "schoolId": {
-          "type": "string",
-          "enum": ["dhammakhosit"],
-          "maxLength": 32
-        },
-        "classroomId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "classroom": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 24
-        },
-        "groupTitle": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "chatId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^$|^-?[0-9]+$|^@[a-zA-Z0-9_]{5,32}$"
-        },
-        "inviteUrl": {
-          "type": "string",
-          "maxLength": 256
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "notifyOnLate": {
-          "type": "boolean"
-        },
-        "lastTestedAtIso": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "lastError": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "schoolId",
-        "classroomId",
-        "classroom",
-        "groupTitle",
-        "chatId",
-        "inviteUrl",
-        "enabled",
-        "notifyOnLate",
-        "lastTestedAtIso",
-        "lastError",
-        "ownerId",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
     "SchoolSettings": {
       "title": "SchoolSettings",
-      "description": "School-wide active semester and executive Telegram summary configuration.",
+      "description": "School-wide active semester, behavior base score, and executive LINE group label configuration.",
       "type": "object",
       "properties": {
         "schoolId": {
@@ -721,12 +630,7 @@
           "maxLength": 16,
           "pattern": "^[0-9]{4}-[12]$"
         },
-        "executiveTelegramChatId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^$|^-?[0-9]+$|^@[a-zA-Z0-9_]{5,32}$"
-        },
-        "executiveTelegramTitle": {
+        "executiveLineGroupTitle": {
           "type": "string",
           "maxLength": 120
         },
@@ -756,8 +660,6 @@
       "required": [
         "schoolId",
         "currentSemesterCode",
-        "executiveTelegramChatId",
-        "executiveTelegramTitle",
         "updatedByUid",
         "updatedByName",
         "createdAt",
@@ -1260,13 +1162,9 @@
       "schema": { "$ref": "#/entities/Classroom" },
       "description": "Configurable grade levels and classroom rooms."
     },
-    "/telegramGroups/{classroomId}": {
-      "schema": { "$ref": "#/entities/TelegramGroupConfig" },
-      "description": "Per-classroom Telegram parent group link and chat ID configuration."
-    },
     "/schoolSettings/{settingId}": {
       "schema": { "$ref": "#/entities/SchoolSettings" },
-      "description": "School-wide semester and executive Telegram summary configuration."
+      "description": "School-wide semester, behavior base score, and executive LINE group label configuration."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

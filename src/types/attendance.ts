@@ -2,8 +2,7 @@ export type AttendanceStatus = 'present' | 'late' | 'leave' | 'absent';
 export type UserRole = 'admin' | 'advisor' | 'subject_teacher' | 'student_affairs' | 'executive';
 export type AuthProviderType = 'password';
 export type NotificationDeliveryStatus = 'sent' | 'acknowledged';
-export type NotificationChannel = 'app' | 'telegram_group';
-export type TelegramDispatchStatus = 'delivered' | 'pending_bot' | 'failed' | 'not_applicable';
+export type NotificationChannel = 'app' | 'line';
 
 export function normalizeUserRole(rawRole: string | undefined | null): UserRole {
   if (rawRole === 'admin') return 'admin';
@@ -113,31 +112,11 @@ export const BLUEPRINT_LIMITS = {
   MAX_FACE_DATA_URL: 120000,
   MAX_PHONE: 32,
   MAX_LINE_ID: 64,
-  TELEGRAM_CHAT_ID_PATTERN: /^$|^-?[0-9]+$|^@[a-zA-Z0-9_]{5,32}$/,
-  MAX_CHAT_ID: 64,
-  MAX_INVITE_URL: 256,
   MAX_SUBJECT_CODE: 24,
   MAX_LEARNING_AREA: 60,
   MAX_ASSIGNED_SUBJECTS: 30,
   TIME_HHMM_PATTERN: /^([01][0-9]|2[0-3]):[0-5][0-9]$/,
 } as const;
-
-export interface TelegramGroupConfig {
-  id: string;
-  schoolId: typeof SCHOOL_ID;
-  classroomId: string;
-  classroom: string;
-  groupTitle: string;
-  chatId: string;
-  inviteUrl: string;
-  enabled: boolean;
-  notifyOnLate: boolean;
-  lastTestedAtIso: string;
-  lastError: string;
-  ownerId: string;
-  createdAt?: unknown;
-  updatedAt?: unknown;
-}
 
 export interface ClassroomEntity {
   id: string;
@@ -262,9 +241,6 @@ export interface ParentNotification {
   status: 'absent' | 'late';
   message: string;
   channel: NotificationChannel;
-  telegramGroupTitle?: string;
-  telegramDispatchStatus?: TelegramDispatchStatus;
-  telegramMessageId?: string;
   deliveryStatus: NotificationDeliveryStatus;
   parentReply: string;
   acknowledgedAtIso: string;
@@ -278,8 +254,7 @@ export interface SchoolSettings {
   id: string;
   schoolId: typeof SCHOOL_ID;
   currentSemesterCode: string;
-  executiveTelegramChatId: string;
-  executiveTelegramTitle: string;
+  executiveLineGroupTitle?: string;
   behaviorBaseScore?: number;
   updatedByUid: string;
   updatedByName: string;

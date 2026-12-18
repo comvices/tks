@@ -6,7 +6,7 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   Award,
@@ -17,12 +17,15 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  Database,
+  ExternalLink,
   Eye,
   EyeOff,
   FileDown,
   KeyRound,
   LogOut,
   Menu,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Users,
@@ -30,15 +33,17 @@ import {
 } from 'lucide-react';
 import {
   auth,
+  classifyFirestoreError,
   db,
-  handleFirestoreError,
+  FirestoreErrorSummary,
+  logFirestoreError,
   OperationType,
   testFirestoreConnection,
 } from './firebase';
 import {
   changeOwnPassword,
   changeStaffPasswordWithCurrent,
-  checkBootstrapInitialized,
+  checkBootstrapStatus,
   checkNeedsSeed,
   cleanupAndAlignDatabase,
   clearSeedSampleData,
@@ -64,8 +69,8 @@ import {
   saveStudentAttendance,
   seedDefaultBehaviorIndicators,
   seedInitialSchoolData,
-  sendClassroomTelegramSummary,
-  sendExecutiveTelegramSummary,
+  prepareClassroomLineSummary,
+  prepareExecutiveLineSummary,
   toggleBehaviorIndicatorActive,
   toggleClassroomActive,
   toggleSchoolHoliday,
@@ -81,7 +86,7 @@ import {
   deleteTimetableSlot,
   saveClassPeriodAttendance,
   seedDefaultAcademicStructure,
-  sendTruancyTelegramAlert,
+  sendTruancyLineAlert,
   togglePeriodCancelled,
   upsertPeriodConfig,
   upsertSubject,
@@ -110,7 +115,6 @@ import {
   SchoolSettings,
   Student,
   SubjectEntity,
-  TelegramGroupConfig,
   TimetableSlot,
   UserProfile,
   UserRole,
@@ -299,13 +303,15 @@ function AttendanceAppContent() {
   const [needsEmailProviderSetup, setNeedsEmailProviderSetup] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
+  const [dbError, setDbError] = useState<FirestoreErrorSummary | null>(null);
+  const [bootstrapWarning, setBootstrapWarning] = useState<FirestoreErrorSummary | null>(null);
+  const [listenerRetryKey, setListenerRetryKey] = useState(0);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('rollcall');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateKey());
 
   const [students, setStudents] = useState<Student[]>([]);
   const [classrooms, setClassrooms] = useState<ClassroomEntity[]>([]);
-  const [telegramGroups, setTelegramGroups] = useState<TelegramGroupConfig[]>([]);
   const [attendanceDays, setAttendanceDays] = useState<AttendanceDay[]>([]);
   const [allRecords, setAllRecords] = useState<AttendanceRecord[]>([]);
   const [notifications, setNotifications] = useState<ParentNotification[]>([]);
@@ -415,28 +421,68 @@ function AttendanceAppContent() {
     }
   };
 
+  const refreshBootstrapStatus = async () => {
+    const res = await checkBootstrapStatus();
+    if (res.status === 'error') {
+      setBootstrapWarning(res.errorSummary || null);
+    } else {
+      setBootstrapWarning(null);
+      setBootstrapInitialized(res.status === 'initialized');
+    }
+    return res;
+  };
+
+  const handleListenerError = (err: unknown, op: OperationType, path: string) => {
+    logFirestoreError(err, op, path);
+    setDbError(classifyFirestoreError(err, path));
+    setDataLoading(false);
+  };
+
+  const handleRetryDatabase = async () => {
+    setDbError(null);
+    setBootstrapWarning(null);
+    await testFirestoreConnection();
+    await refreshBootstrapStatus();
+    setListenerRetryKey((k) => k + 1);
+  };
+
   useEffect(() => {
-    testFirestoreConnection();
-    checkBootstrapInitialized().then((done) => setBootstrapInitialized(done));
+    testFirestoreConnection().then((online) => {
+      if (!online) {
+        setBootstrapWarning({
+          code: 'offline',
+          title: 'ไม่สามารถเชื่อมต่อฐานข้อมูล Firebase ได้',
+          message:
+            'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต หรือปิดส่วนขยายบล็อกโฆษณา/ไฟร์วอลล์ที่อาจบล็อกการเชื่อมต่อฐานข้อมูล แล้วกดลองเชื่อมต่อใหม่',
+          path: 'test/connection',
+        });
+      }
+    });
+    refreshBootstrapStatus();
 
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         setUser(null);
         setUserProfile(null);
         setAllUsers([]);
-        checkBootstrapInitialized().then((done) => setBootstrapInitialized(done));
+        setDbError(null);
+        refreshBootstrapStatus();
         setAuthReady(true);
         setDataLoading(false);
         return;
       }
 
+      let signedInProfileReady = false;
       try {
         setAuthError(null);
+        setDbError(null);
         const profile = await ensureUserAndAdmin(firebaseUser);
         setBootstrapInitialized(true);
+        setBootstrapWarning(null);
         setUser(firebaseUser);
         setUserProfile(profile);
         setActiveTab(getDefaultTabForProfile(profile));
+        signedInProfileReady = true;
 
         if (profile.active && (profile.role === 'admin' || profile.role === 'student_affairs')) {
           const needsSeed = await checkNeedsSeed();
@@ -450,7 +496,11 @@ function AttendanceAppContent() {
           }
         }
       } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันตัวตนกับ Firebase ได้');
+        if (signedInProfileReady) {
+          setDbError(classifyFirestoreError(err, 'seedInitialSchoolData'));
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'ไม่สามารถยืนยันตัวตนกับ Firebase ได้');
+        }
       } finally {
         setAuthReady(true);
       }
@@ -459,34 +509,61 @@ function AttendanceAppContent() {
     return () => unsub();
   }, []);
 
-  // Real-time listener on own user profile so admin role changes apply live
+  const userUid = user?.uid ?? null;
+  const userActive = Boolean(userProfile?.active);
+  const userRole = userProfile?.role ?? null;
+
+  // Real-time listener on own user profile so admin role changes apply live without churning listeners
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !userUid) return;
     const unsubSelf = onSnapshot(
-      doc(db, 'users', user.uid),
+      doc(db, 'users', userUid),
       (snap) => {
         if (snap.exists()) {
           const nextProfile = normalizeUserProfile(snap.data() as Record<string, unknown>);
-          setUserProfile(nextProfile);
+          setUserProfile((prev) => {
+            if (
+              prev &&
+              prev.uid === nextProfile.uid &&
+              prev.username === nextProfile.username &&
+              prev.displayName === nextProfile.displayName &&
+              prev.role === nextProfile.role &&
+              prev.active === nextProfile.active &&
+              prev.assignedRoom === nextProfile.assignedRoom &&
+              prev.assignedRooms.join('|') === nextProfile.assignedRooms.join('|') &&
+              prev.assignedSubjects.join('|') === nextProfile.assignedSubjects.join('|')
+            ) {
+              return prev;
+            }
+            return nextProfile;
+          });
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+      (err) => handleListenerError(err, OperationType.GET, `users/${userUid}`)
     );
     return () => unsubSelf();
-  }, [authReady, user]);
+  }, [authReady, userUid, listenerRetryKey]);
 
   // Real-time Firestore listeners (only active when authenticated & profile ready & active)
   useEffect(() => {
-    if (!authReady || !user || !userProfile || !userProfile.active || seeding) return;
+    if (!authReady || !userUid || !userActive || seeding) return;
 
     setDataLoading(true);
+    setDbError(null);
     let loadedCount = 0;
     const markLoaded = () => {
       loadedCount += 1;
-      if (loadedCount >= 6) setDataLoading(false);
+      if (loadedCount >= 5) {
+        setDataLoading(false);
+        setDbError(null);
+      }
     };
 
-    const classroomsQ = query(collection(db, 'classrooms'), where('schoolId', '==', SCHOOL_ID));
+    const classroomsQ = query(
+      collection(db, 'classrooms'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(100)
+    );
     const unsubClassrooms = onSnapshot(
       classroomsQ,
       (snap) => {
@@ -495,20 +572,28 @@ function AttendanceAppContent() {
         );
         markLoaded();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'classrooms')
+      (err) => handleListenerError(err, OperationType.LIST, 'classrooms')
     );
 
-    const studentsQ = query(collection(db, 'students'), where('schoolId', '==', SCHOOL_ID));
+    const studentsQ = query(
+      collection(db, 'students'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(1500)
+    );
     const unsubStudents = onSnapshot(
       studentsQ,
       (snap) => {
         setStudents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Student, 'id'>) })));
         markLoaded();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'students')
+      (err) => handleListenerError(err, OperationType.LIST, 'students')
     );
 
-    const daysQ = query(collection(db, 'attendanceDays'), where('schoolId', '==', SCHOOL_ID));
+    const daysQ = query(
+      collection(db, 'attendanceDays'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(400)
+    );
     const unsubDays = onSnapshot(
       daysQ,
       (snap) => {
@@ -517,10 +602,14 @@ function AttendanceAppContent() {
         );
         markLoaded();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'attendanceDays')
+      (err) => handleListenerError(err, OperationType.LIST, 'attendanceDays')
     );
 
-    const recordsQ = query(collection(db, 'attendanceRecords'), where('schoolId', '==', SCHOOL_ID));
+    const recordsQ = query(
+      collection(db, 'attendanceRecords'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(5000)
+    );
     const unsubRecords = onSnapshot(
       recordsQ,
       (snap) => {
@@ -529,10 +618,14 @@ function AttendanceAppContent() {
         );
         markLoaded();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'attendanceRecords')
+      (err) => handleListenerError(err, OperationType.LIST, 'attendanceRecords')
     );
 
-    const notifsQ = query(collection(db, 'parentNotifications'), where('schoolId', '==', SCHOOL_ID));
+    const notifsQ = query(
+      collection(db, 'parentNotifications'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(1000)
+    );
     const unsubNotifs = onSnapshot(
       notifsQ,
       (snap) => {
@@ -544,22 +637,7 @@ function AttendanceAppContent() {
         );
         markLoaded();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'parentNotifications')
-    );
-
-    const tgGroupsQ = query(collection(db, 'telegramGroups'), where('schoolId', '==', SCHOOL_ID));
-    const unsubTgGroups = onSnapshot(
-      tgGroupsQ,
-      (snap) => {
-        setTelegramGroups(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<TelegramGroupConfig, 'id'>),
-          }))
-        );
-        markLoaded();
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'telegramGroups')
+      (err) => handleListenerError(err, OperationType.LIST, 'parentNotifications')
     );
 
     const settingsRef = doc(db, 'schoolSettings', SCHOOL_ID);
@@ -572,12 +650,13 @@ function AttendanceAppContent() {
           setSchoolSettings(null);
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `schoolSettings/${SCHOOL_ID}`)
+      (err) => handleListenerError(err, OperationType.GET, `schoolSettings/${SCHOOL_ID}`)
     );
 
     const indicatorsQ = query(
       collection(db, 'behaviorIndicators'),
-      where('schoolId', '==', SCHOOL_ID)
+      where('schoolId', '==', SCHOOL_ID),
+      limit(200)
     );
     const unsubIndicators = onSnapshot(
       indicatorsQ,
@@ -586,12 +665,13 @@ function AttendanceAppContent() {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BehaviorIndicator, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorIndicators')
+      (err) => handleListenerError(err, OperationType.LIST, 'behaviorIndicators')
     );
 
     const behaviorRecordsQ = query(
       collection(db, 'behaviorRecords'),
-      where('schoolId', '==', SCHOOL_ID)
+      where('schoolId', '==', SCHOOL_ID),
+      limit(3000)
     );
     const unsubBehaviorRecords = onSnapshot(
       behaviorRecordsQ,
@@ -600,12 +680,13 @@ function AttendanceAppContent() {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BehaviorRecord, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'behaviorRecords')
+      (err) => handleListenerError(err, OperationType.LIST, 'behaviorRecords')
     );
 
     const periodConfigsQ = query(
       collection(db, 'periodConfigs'),
-      where('schoolId', '==', SCHOOL_ID)
+      where('schoolId', '==', SCHOOL_ID),
+      limit(30)
     );
     const unsubPeriodConfigs = onSnapshot(
       periodConfigsQ,
@@ -614,19 +695,27 @@ function AttendanceAppContent() {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PeriodConfig, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'periodConfigs')
+      (err) => handleListenerError(err, OperationType.LIST, 'periodConfigs')
     );
 
-    const subjectsQ = query(collection(db, 'subjects'), where('schoolId', '==', SCHOOL_ID));
+    const subjectsQ = query(
+      collection(db, 'subjects'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(300)
+    );
     const unsubSubjects = onSnapshot(
       subjectsQ,
       (snap) => {
         setSubjects(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SubjectEntity, 'id'>) })));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'subjects')
+      (err) => handleListenerError(err, OperationType.LIST, 'subjects')
     );
 
-    const slotsQ = query(collection(db, 'timetableSlots'), where('schoolId', '==', SCHOOL_ID));
+    const slotsQ = query(
+      collection(db, 'timetableSlots'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(1000)
+    );
     const unsubSlots = onSnapshot(
       slotsQ,
       (snap) => {
@@ -634,12 +723,13 @@ function AttendanceAppContent() {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TimetableSlot, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'timetableSlots')
+      (err) => handleListenerError(err, OperationType.LIST, 'timetableSlots')
     );
 
     const classSessionsQ = query(
       collection(db, 'classAttendanceSessions'),
-      where('schoolId', '==', SCHOOL_ID)
+      where('schoolId', '==', SCHOOL_ID),
+      limit(3000)
     );
     const unsubClassSessions = onSnapshot(
       classSessionsQ,
@@ -648,12 +738,13 @@ function AttendanceAppContent() {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassAttendanceSession, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'classAttendanceSessions')
+      (err) => handleListenerError(err, OperationType.LIST, 'classAttendanceSessions')
     );
 
     const classRecordsQ = query(
       collection(db, 'classAttendanceRecords'),
-      where('schoolId', '==', SCHOOL_ID)
+      where('schoolId', '==', SCHOOL_ID),
+      limit(5000)
     );
     const unsubClassRecords = onSnapshot(
       classRecordsQ,
@@ -662,7 +753,7 @@ function AttendanceAppContent() {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassAttendanceRecord, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'classAttendanceRecords')
+      (err) => handleListenerError(err, OperationType.LIST, 'classAttendanceRecords')
     );
 
     return () => {
@@ -671,7 +762,6 @@ function AttendanceAppContent() {
       unsubDays();
       unsubRecords();
       unsubNotifs();
-      unsubTgGroups();
       unsubSettings();
       unsubIndicators();
       unsubBehaviorRecords?.();
@@ -681,34 +771,30 @@ function AttendanceAppContent() {
       unsubClassSessions();
       unsubClassRecords();
     };
-  }, [authReady, user, userProfile, seeding]);
+  }, [authReady, userUid, userActive, seeding, listenerRetryKey]);
 
   // Admin-only listener for user accounts
   useEffect(() => {
-    if (!authReady || !user || !userProfile || userProfile.role !== 'admin') return;
+    if (!authReady || !userUid || !userActive || userRole !== 'admin') return;
 
-    const usersQ = query(collection(db, 'users'), where('schoolId', '==', SCHOOL_ID));
+    const usersQ = query(collection(db, 'users'), where('schoolId', '==', SCHOOL_ID), limit(300));
     const unsubUsers = onSnapshot(
       usersQ,
       (snap) => {
         setAllUsers(snap.docs.map((d) => normalizeUserProfile(d.data() as Record<string, unknown>)));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+      (err) => handleListenerError(err, OperationType.LIST, 'users')
     );
 
     return () => {
       unsubUsers();
     };
-  }, [authReady, user, userProfile]);
+  }, [authReady, userUid, userActive, userRole, listenerRetryKey]);
 
   // Audit logs listener for Admin, Student Affairs & Executive
   useEffect(() => {
-    if (!authReady || !user || !userProfile || !userProfile.active) return;
-    if (
-      userProfile.role !== 'admin' &&
-      userProfile.role !== 'student_affairs' &&
-      userProfile.role !== 'executive'
-    ) {
+    if (!authReady || !userUid || !userActive) return;
+    if (userRole !== 'admin' && userRole !== 'student_affairs' && userRole !== 'executive') {
       setAuditLogs([]);
       return;
     }
@@ -721,7 +807,11 @@ function AttendanceAppContent() {
       return 0;
     };
 
-    const logsQ = query(collection(db, 'auditLogs'), where('schoolId', '==', SCHOOL_ID));
+    const logsQ = query(
+      collection(db, 'auditLogs'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(200)
+    );
     const unsubLogs = onSnapshot(
       logsQ,
       (snap) => {
@@ -731,11 +821,11 @@ function AttendanceAppContent() {
           .slice(0, 200);
         setAuditLogs(items);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'auditLogs')
+      (err) => handleListenerError(err, OperationType.LIST, 'auditLogs')
     );
 
     return () => unsubLogs();
-  }, [authReady, user, userProfile]);
+  }, [authReady, userUid, userActive, userRole, listenerRetryKey]);
 
   // Auto-populate classrooms collection once for existing databases (Admin & Student Affairs only)
   useEffect(() => {
@@ -870,11 +960,6 @@ function AttendanceAppContent() {
     if (!homeroomFilter) return students;
     return students.filter((s) => homeroomFilter.includes(s.classroom));
   }, [students, homeroomFilter]);
-
-  const visibleTelegramGroups = useMemo(() => {
-    if (!homeroomFilter) return telegramGroups;
-    return telegramGroups.filter((g) => homeroomFilter.includes(g.classroom));
-  }, [telegramGroups, homeroomFilter]);
 
   const visibleNotifications = useMemo(() => {
     if (!homeroomFilter) return notifications;
@@ -1038,7 +1123,7 @@ function AttendanceAppContent() {
         (code === 'auth/invalid-credential' || code === 'auth/user-not-found') &&
         !bootstrapInitialized &&
         cleanUser === INITIAL_ADMIN_USERNAME &&
-        password.length >= 6
+        password.length >= 8
       ) {
         try {
           await initializeFirstAdminAccount({
@@ -1174,6 +1259,8 @@ function AttendanceAppContent() {
         error={authError}
         onClearError={() => setAuthError(null)}
         needsEmailProviderSetup={needsEmailProviderSetup}
+        connectionWarning={bootstrapWarning}
+        onRetryConnection={handleRetryDatabase}
       />
     );
   }
@@ -1433,7 +1520,46 @@ function AttendanceAppContent() {
           <div className="lg:hidden flex justify-end empty:hidden">
             <PWAInstallButton compact />
           </div>
-          {isTeacherRole && !hasHomeroomScope && !hasTeachingScope && !dataLoading && (
+
+          {dbError && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-red-300 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 text-red-950 shadow-xs"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-red-900">{dbError.title}</p>
+                  <p className="text-xs text-red-800 leading-relaxed">{dbError.message}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleRetryDatabase}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  ลองเชื่อมต่อใหม่
+                </button>
+                {dbError.upgradeUrl && (
+                  <a
+                    href={dbError.upgradeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl border border-red-300 bg-white hover:bg-red-100 text-red-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    ตรวจสอบโควตาใน Firebase Console
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {isTeacherRole && !hasHomeroomScope && !hasTeachingScope && !dataLoading && !dbError && (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 flex items-start gap-3 text-amber-950">
               <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-1">
@@ -1455,7 +1581,6 @@ function AttendanceAppContent() {
               selectedDate={selectedDate}
               students={visibleStudents}
               classrooms={visibleClassrooms}
-              telegramGroups={visibleTelegramGroups}
               dayRecords={visibleDayRecords}
               currentDaySummary={currentDaySummary}
               loading={dataLoading}
@@ -1476,7 +1601,6 @@ function AttendanceAppContent() {
                       allActiveStudents: activeStudents,
                       dayRecords,
                       autoNotifyParent: status === 'absent' || status === 'late',
-                      telegramGroups,
                     }),
                   status
                 )
@@ -1493,20 +1617,18 @@ function AttendanceAppContent() {
                       dayRecords,
                       existingDay: currentDaySummary,
                       notifyParents,
-                      telegramGroups,
                     }),
                   'confirm'
                 )
               }
-              onSendClassroomTelegramSummary={(classroom) =>
+              onPrepareClassroomLineSummary={(classroom) =>
                 withSavingIndicator(
                   () =>
-                    sendClassroomTelegramSummary({
+                    prepareClassroomLineSummary({
                       dateKey: selectedDate,
                       classroom,
                       students: visibleStudents,
                       dayRecords: visibleDayRecords,
-                      telegramGroup: visibleTelegramGroups.find((g) => g.classroom === classroom),
                     }),
                   'line'
                 )
@@ -1526,18 +1648,17 @@ function AttendanceAppContent() {
                 dayRecords={dayRecords}
                 allRecords={allRecords}
                 canManageHoliday={canManageStructure}
-                executiveTelegramTitle={schoolSettings?.executiveTelegramTitle}
+                executiveLineGroupTitle={schoolSettings?.executiveLineGroupTitle}
                 onSelectStudent={setSelectedStudentModal}
                 onSendExecutiveSummary={() =>
                   withSavingIndicator(
                     () =>
-                      sendExecutiveTelegramSummary({
+                      prepareExecutiveLineSummary({
                         dateKey: selectedDate,
                         students,
                         classrooms: activeClassrooms,
                         dayRecords,
                         currentDaySummary,
-                        executiveChatId: schoolSettings?.executiveTelegramChatId,
                       }),
                     'line'
                   )
@@ -1669,14 +1790,13 @@ function AttendanceAppContent() {
                 sessions={classSessions}
                 classRecords={classRecords}
                 flagpoleDayRecords={visibleDayRecords}
-                telegramGroups={visibleTelegramGroups}
                 notifications={visibleNotifications}
                 behaviorIndicators={behaviorIndicators}
                 onSelectStudent={setSelectedStudentModal}
                 onSendTruancyAlert={(params) =>
                   withSavingIndicator(
                     () =>
-                      sendTruancyTelegramAlert({
+                      sendTruancyLineAlert({
                         user,
                         senderName: userProfile.displayName,
                         dateKey: selectedDate,
