@@ -40,6 +40,7 @@ interface SubjectReport80ViewProps {
   isSubjectTeacher?: boolean;
   assignedSubjectIds?: string[];
   semesterCode: string;
+  onLogExport?: (summary: string, targetLabel: string) => void;
 }
 
 type RiskTierFilter = 'ALL' | 'safe' | 'watch' | 'critical';
@@ -92,6 +93,7 @@ export function SubjectReport80View({
   isSubjectTeacher = false,
   assignedSubjectIds,
   semesterCode,
+  onLogExport,
 }: SubjectReport80ViewProps) {
   const reportRef = useRef<HTMLDivElement | null>(null);
 
@@ -522,8 +524,11 @@ export function SubjectReport80View({
         }
       }
 
-      pdf.save(
-        `ปพ5_รายวิชา_${activeSubject.subjectCode}_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}_${semesterCode}.pdf`
+      const fileName = `ปพ5_รายวิชา_${activeSubject.subjectCode}_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}_${semesterCode}.pdf`;
+      pdf.save(fileName);
+      onLogExport?.(
+        `ส่งออกรายงานเวลาเรียน ปพ.5 (PDF) วิชา ${activeSubject.subjectCode} (${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom})`,
+        fileName
       );
       setExportNotice({
         type: 'success',
@@ -584,9 +589,11 @@ export function SubjectReport80View({
         { wch: 22 },
       ];
       XLSX.utils.book_append_sheet(workbook, ws, 'ปพ.5 รายวิชา');
-      XLSX.writeFile(
-        workbook,
-        `ปพ5_เวลาเรียน80%_${activeSubject.subjectCode}_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}.xlsx`
+      const fileName = `ปพ5_เวลาเรียน80%_${activeSubject.subjectCode}_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}.xlsx`;
+      XLSX.writeFile(workbook, fileName);
+      onLogExport?.(
+        `ส่งออกไฟล์ Excel เวลาเรียน 80% วิชา ${activeSubject.subjectCode} (${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom})`,
+        fileName
       );
       setExportNotice({
         type: 'success',

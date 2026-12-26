@@ -3,7 +3,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   Award,
-  BellRing,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -11,8 +10,11 @@ import {
   Clock,
   Copy,
   ListChecks,
+  Lock,
   QrCode,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -21,6 +23,7 @@ import {
   AttendanceRecord,
   AttendanceStatus,
   EffectiveStudentAttendance,
+  PdpaConsentRecord,
   STATUS_META,
   Student,
 } from '../types/attendance';
@@ -46,6 +49,11 @@ interface RollCallViewProps {
   currentDaySummary?: AttendanceDay;
   loading: boolean;
   isAdvisor?: boolean;
+  isSemesterLocked?: boolean;
+  isAdmin?: boolean;
+  pdpaConsentsByStudent?: Record<string, PdpaConsentRecord>;
+  canManagePdpa?: boolean;
+  onOpenPdpaConsent?: (student: Student) => void;
   onUpdateStatus: (
     student: Student,
     status: AttendanceStatus,
@@ -103,11 +111,17 @@ export function RollCallView({
   currentDaySummary,
   loading,
   isAdvisor = false,
+  isSemesterLocked = false,
+  isAdmin = false,
+  pdpaConsentsByStudent,
+  canManagePdpa = false,
+  onOpenPdpaConsent,
   onUpdateStatus,
   onConfirmDailySummary,
   onPrepareClassroomLineSummary,
 }: RollCallViewProps) {
   const prefersReducedMotion = useReducedMotion();
+  const readOnlyArchive = Boolean(isSemesterLocked && !isAdmin);
 
   const [selectedGrade, setSelectedGrade] = useState<string>('');
   const [selectedRoom, setSelectedRoom] = useState<string>('');
@@ -135,7 +149,6 @@ export function RollCallView({
   }, []);
 
   const [confirmingDay, setConfirmingDay] = useState(false);
-  const [notifyParentsOnConfirm, setNotifyParentsOnConfirm] = useState(true);
   const [celebrateDay, setCelebrateDay] = useState(false);
   const [confirmSummaryMeta, setConfirmSummaryMeta] = useState<{
     subtitle: string;
@@ -315,21 +328,15 @@ export function RollCallView({
     nextStatus: AttendanceStatus,
     advanceStep = false
   ) => {
+    if (readOnlyArchive) {
+      showToast('ภาคเรียนนี้ถูกปิดและล็อกการแก้ไขแล้ว (ดูข้อมูลได้อย่างเดียว)', { variant: 'error' });
+      return;
+    }
     setPendingStudentId(item.student.id);
     try {
-      const res = await onUpdateStatus(item.student, nextStatus, item.note);
+      await onUpdateStatus(item.student, nextStatus, item.note);
       triggerPopEffect(item.student.id, nextStatus);
-      if (res.notifiedParent && res.lineText) {
-        const copied = await copyTextToClipboard(res.lineText);
-        showToast(
-          copied
-            ? `บันทึก${STATUS_META[nextStatus].label}: ${item.student.fullName} และคัดลอกข้อความแจ้งเตือน LINE แล้ว`
-            : `บันทึก${STATUS_META[nextStatus].label}: ${item.student.fullName} แล้ว — กดปุ่มเพื่อคัดลอกส่งทาง LINE`,
-          { copyText: res.lineText }
-        );
-      } else {
-        showToast(`เช็คชื่อ ${item.student.fullName}: "${STATUS_META[nextStatus].label}" เรียบร้อย`);
-      }
+      showToast(`เช็คชื่อ ${item.student.fullName}: "${STATUS_META[nextStatus].label}" เรียบร้อย`);
 
       if (advanceStep) {
         if (safeStepIndex + 1 < roomRoster.length) {
@@ -353,6 +360,10 @@ export function RollCallView({
     nextNote: string,
     closeDrawer = true
   ) => {
+    if (readOnlyArchive) {
+      showToast('ภาคเรียนนี้ถูกปิดและล็อกการแก้ไขแล้ว (ดูข้อมูลได้อย่างเดียว)', { variant: 'error' });
+      return;
+    }
     setPendingStudentId(item.student.id);
     try {
       await onUpdateStatus(item.student, item.status, nextNote.trim());
@@ -380,40 +391,21 @@ export function RollCallView({
     await handleSaveNoteText(item, noteDraft, true);
   };
 
-  const handleConfirmDay = async (forceNotifyParents?: boolean) => {
-    const shouldNotify =
-      typeof forceNotifyParents === 'boolean' ? forceNotifyParents : notifyParentsOnConfirm;
+  const handleConfirmDay = async () => {
+    if (readOnlyArchive) {
+      showToast('ภาคเรียนนี้ถูกปิดและล็อกการแก้ไขแล้ว (ดูข้อมูลได้อย่างเดียว)', { variant: 'error' });
+      return;
+    }
     setConfirmingDay(true);
     try {
-      const res = await onConfirmDailySummary(activeSelectedRoom || undefined, shouldNotify);
+      const res = await onConfirmDailySummary(activeSelectedRoom || undefined, false);
       const roomLabel = activeSelectedRoom ? `ห้อง ${activeSelectedRoom}` : 'ทั้งโรงเรียน';
       const lineSummaryText = res.lineText;
 
-      let copied = false;
-      if (shouldNotify && lineSummaryText) {
-        copied = await copyTextToClipboard(lineSummaryText);
-      }
-
-      let subtitle = 'ข้อมูลถูกซิงค์ขึ้นฐานข้อมูลคลาวด์และอัปเดตแดชบอร์ดผู้บริหารเรียลไทม์แล้ว';
-      let toastMsg = activeSelectedRoom
+      const subtitle = 'ข้อมูลถูกซิงค์ขึ้นฐานข้อมูลคลาวด์และอัปเดตแดชบอร์ดผู้บริหารเรียลไทม์แล้ว';
+      const toastMsg = activeSelectedRoom
         ? `ยืนยันส่งยอดเช็คชื่อ${roomLabel} วันที่ ${formatThaiDate(selectedDate)} เรียบร้อยแล้ว`
         : `ยืนยันส่งยอดการเช็คชื่อหน้าเสาธง ${formatThaiDate(selectedDate)} เรียบร้อยแล้ว`;
-
-      if (shouldNotify) {
-        const extraCount =
-          res.notifiedCount > 0 ? ` และบันทึกแจ้งเตือนผู้ปกครอง ${res.notifiedCount} คน` : '';
-        if (lineSummaryText) {
-          subtitle = copied
-            ? `บันทึกยอดแล้ว และคัดลอกสรุป${roomLabel}ลงคลิปบอร์ดแล้ว — พร้อมวางส่งในกลุ่ม LINE ผู้ปกครองทันที`
-            : `บันทึกยอด${roomLabel}${extraCount}แล้ว — กด "คัดลอกสรุปส่ง LINE" เพื่อวางส่งผู้ปกครองได้ทันที`;
-          toastMsg = copied
-            ? `ยืนยันส่งยอด${roomLabel}${extraCount} และคัดลอกข้อความส่ง LINE แล้ว`
-            : `ยืนยันส่งยอด${roomLabel}${extraCount}แล้ว — กดปุ่มคัดลอกข้อความ LINE ด้านขวาได้ทันที`;
-        } else {
-          subtitle = `บันทึกยอด${roomLabel}และข้อมูลแจ้งเตือนผู้ปกครองเรียบร้อยแล้ว${extraCount}`;
-          toastMsg = `ยืนยันส่งยอด${roomLabel}และบันทึกแจ้งเตือนผู้ปกครองเรียบร้อยแล้ว${extraCount}`;
-        }
-      }
 
       setConfirmSummaryMeta({
         subtitle,
@@ -445,7 +437,7 @@ export function RollCallView({
       const copied = res.text ? await copyTextToClipboard(res.text) : false;
       showToast(
         copied
-          ? `คัดลอกข้อความสรุปห้อง ${activeSelectedRoom} ลงคลิปบอร์ดแล้ว — พร้อมวางส่งในกลุ่ม LINE ผู้ปกครอง`
+          ? `คัดลอกข้อความสรุปห้อง ${activeSelectedRoom} ลงคลิปบอร์ดแล้ว`
           : `สร้างข้อความสรุปห้อง ${activeSelectedRoom} แล้ว — กดปุ่ม "คัดลอกข้อความ LINE" ด้านขวา`,
         {
           copyText: res.text,
@@ -579,6 +571,20 @@ export function RollCallView({
         )}
       </AnimatePresence>
 
+      {readOnlyArchive && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm text-rose-950 flex items-center gap-3">
+          <Lock className="w-5 h-5 text-rose-700 shrink-0" />
+          <div>
+            <p className="font-semibold">
+              ภาคเรียนปัจจุบันถูกปิดและล็อกข้อมูลถาวรแล้ว (โหมดอ่านอย่างเดียว)
+            </p>
+            <p className="text-xs text-rose-800 mt-0.5">
+              ผู้ดูแลระบบได้ปิดภาคเรียนนี้แล้ว จึงไม่สามารถแก้ไขการเช็คชื่อหน้าเสาธงหรือส่งยอดเพิ่มเติมได้
+            </p>
+          </div>
+        </div>
+      )}
+
       {currentDaySummary?.isHoliday && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-sm text-amber-950 flex items-center gap-3">
           <Clock className="w-5 h-5 text-amber-700 shrink-0" />
@@ -625,7 +631,7 @@ export function RollCallView({
           <motion.button
             whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
             type="button"
-            disabled={confirmingDay || effectiveList.length === 0}
+            disabled={readOnlyArchive || confirmingDay || effectiveList.length === 0}
             onClick={() => handleConfirmDay()}
             className="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors cursor-pointer"
           >
@@ -656,7 +662,7 @@ export function RollCallView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={students.length === 0}
+              disabled={readOnlyArchive || students.length === 0}
               onClick={() => setShowQrScanner(true)}
               className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-sm font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
             >
@@ -682,7 +688,7 @@ export function RollCallView({
             <motion.button
               whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
               type="button"
-              disabled={confirmingDay || effectiveList.length === 0}
+              disabled={readOnlyArchive || confirmingDay || effectiveList.length === 0}
               onClick={() => handleConfirmDay()}
               className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
             >
@@ -691,28 +697,11 @@ export function RollCallView({
                 {confirmingDay
                   ? 'กำลังบันทึก...'
                   : activeSelectedRoom
-                    ? notifyParentsOnConfirm
-                      ? `ยืนยันห้อง ${activeSelectedRoom} + แจ้งผู้ปกครอง`
-                      : `ยืนยันส่งยอดห้อง ${activeSelectedRoom}`
-                    : notifyParentsOnConfirm
-                      ? 'ยืนยันส่งยอด + แจ้งผู้ปกครอง'
-                      : 'ยืนยันส่งยอดประจำวัน'}
+                    ? `ยืนยันส่งยอดห้อง ${activeSelectedRoom}`
+                    : 'ยืนยันส่งยอดประจำวัน'}
               </span>
             </motion.button>
           </div>
-
-          <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none self-end">
-            <input
-              type="checkbox"
-              checked={notifyParentsOnConfirm}
-              onChange={(e) => setNotifyParentsOnConfirm(e.target.checked)}
-              className="w-3.5 h-3.5 accent-[#0F3D5E] rounded cursor-pointer"
-            />
-            <BellRing className="w-3.5 h-3.5 text-[#0F3D5E] shrink-0" />
-            <span>
-              บันทึกแจ้งเตือนผู้ปกครอง (ขาด/สาย) และคัดลอกสรุปส่ง LINE หลังยืนยัน
-            </span>
-          </label>
         </div>
       </div>
 
@@ -914,7 +903,7 @@ export function RollCallView({
               className={`text-left rounded-xl xl:rounded-2xl border p-2.5 sm:p-3 xl:p-4 transition-all cursor-pointer space-y-1 xl:space-y-2.5 ${
                 isSelectedFilter
                   ? card.activeBorder
-                  : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
+                  : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-xs'
               }`}
             >
               <div className="flex items-center justify-between gap-1">
@@ -1076,12 +1065,12 @@ export function RollCallView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleConfirmDay(true)}
-                  disabled={confirmingDay}
+                  onClick={() => handleConfirmDay()}
+                  disabled={readOnlyArchive || confirmingDay}
                   className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
                 >
                   <UserCheck className="w-4 h-4" />
-                  {confirmingDay ? 'กำลังบันทึกและแจ้งเตือน...' : 'ยืนยันส่งยอด + แจ้งเตือนผู้ปกครอง'}
+                  {confirmingDay ? 'กำลังบันทึก...' : 'ยืนยันส่งยอดประจำวัน'}
                 </button>
               </div>
             </motion.div>
@@ -1190,7 +1179,7 @@ export function RollCallView({
                             key={st}
                             whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
                             type="button"
-                            disabled={isSaving}
+                            disabled={readOnlyArchive || isSaving}
                             onClick={() => handleStatusTap(currentStepItem, st, true)}
                             className={`min-h-[72px] sm:min-h-[82px] px-1.5 sm:px-3 py-2 sm:py-3 rounded-2xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 flex flex-col items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
                               active
@@ -1215,7 +1204,7 @@ export function RollCallView({
                           />
                           เหตุผล / หมายเหตุด่วน (แตะเพื่อบันทึก)
                         </span>
-                        {currentStepItem.note && (
+                        {currentStepItem.note && !readOnlyArchive && (
                           <button
                             type="button"
                             onClick={() => handleSaveNoteText(currentStepItem, '', false)}
@@ -1231,7 +1220,7 @@ export function RollCallView({
                             key={preset.id}
                             whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
                             type="button"
-                            disabled={pendingStudentId === currentStepItem.student.id}
+                            disabled={readOnlyArchive || pendingStudentId === currentStepItem.student.id}
                             onClick={() => handleSaveNoteText(currentStepItem, preset.text, false)}
                             className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${preset.colorClass}`}
                           >
@@ -1358,7 +1347,7 @@ export function RollCallView({
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <p className="text-sm sm:text-base font-semibold text-slate-900 group-hover:text-[#0F3D5E] transition-colors truncate">
                               {item.student.fullName}
                             </p>
@@ -1369,6 +1358,15 @@ export function RollCallView({
                             >
                               {STATUS_META[item.status].label}
                             </span>
+                            {pdpaConsentsByStudent?.[item.student.id]?.consentStatus === 'declined' && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-medium shrink-0"
+                                title="ผู้ปกครองไม่ยินยอม PDPA"
+                              >
+                                <ShieldAlert className="w-3 h-3" />
+                                PDPA: ไม่ยินยอม
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-x-1.5 text-xs text-slate-500 mt-0.5 truncate">
@@ -1385,19 +1383,11 @@ export function RollCallView({
                             <span className="truncate">ผู้ปกครอง: {item.student.parentName}</span>
                           </div>
 
-                          {(item.parentNotified || item.note) && (
+                          {item.note && (
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] sm:text-xs mt-1">
-                              {item.parentNotified && (
-                                <span className="inline-flex items-center gap-1 text-red-700 font-medium">
-                                  <BellRing className="w-3 h-3" />
-                                  แจ้งผู้ปกครองแล้ว
-                                </span>
-                              )}
-                              {item.note && (
-                                <span className="text-slate-600 truncate max-w-full">
-                                  หมายเหตุ: {item.note}
-                                </span>
-                              )}
+                              <span className="text-slate-600 truncate max-w-full">
+                                หมายเหตุ: {item.note}
+                              </span>
                             </div>
                           )}
                         </div>
@@ -1525,13 +1515,13 @@ export function RollCallView({
                                     ? 'hover:border-sky-300 hover:bg-sky-50/70 hover:text-sky-900'
                                     : 'hover:border-red-300 hover:bg-red-50/70 hover:text-red-900';
                             return (
-                              <motion.button
+                                <motion.button
                                 key={st}
                                 whileHover={prefersReducedMotion ? undefined : { y: -1 }}
                                 whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
                                 transition={{ duration: 0.14 }}
                                 type="button"
-                                disabled={isSaving}
+                                disabled={readOnlyArchive || isSaving}
                                 onClick={() => handleStatusTap(item, st, false)}
                                 className={`min-h-[48px] sm:min-h-[44px] px-1 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 ${
                                   active
@@ -1552,11 +1542,12 @@ export function RollCallView({
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
                         transition={{ duration: 0.14 }}
                         type="button"
+                        disabled={readOnlyArchive}
                         onClick={() => {
                           setEditingNoteId(isEditingNote ? null : item.student.id);
                           setNoteDraft(item.note || '');
                         }}
-                        className={`min-h-[48px] sm:min-h-[44px] px-1 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 transition-colors ${
+                        className={`min-h-[48px] sm:min-h-[44px] px-1 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 transition-colors ${
                           isEditingNote || item.note
                             ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                             : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
@@ -1565,6 +1556,24 @@ export function RollCallView({
                         <NoteGraphicIcon hasNote={Boolean(item.note)} isOpen={isEditingNote} />
                         <span>หมายเหตุ</span>
                       </motion.button>
+
+                      {canManagePdpa && onOpenPdpaConsent && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPdpaConsent(item.student)}
+                          title="ตรวจสอบ / บันทึกความยินยอม PDPA ผู้ปกครอง"
+                          className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+                            pdpaConsentsByStudent?.[item.student.id]?.consentStatus === 'consented'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              : pdpaConsentsByStudent?.[item.student.id]?.consentStatus === 'declined'
+                                ? 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>PDPA</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1590,6 +1599,12 @@ export function RollCallView({
         currentStatus={pickerItem?.status ?? 'present'}
         currentNote={pickerItem?.note ?? ''}
         contextLabel={pickerItem ? `ผู้ปกครอง: ${pickerItem.student.parentName}` : undefined}
+        locked={readOnlyArchive}
+        lockedReason={
+          readOnlyArchive
+            ? 'ภาคเรียนนี้ถูกปิดและล็อกการแก้ไขแล้ว (ดูข้อมูลได้อย่างเดียว)'
+            : undefined
+        }
         saving={pickerItem ? pendingStudentId === pickerItem.student.id : false}
         onSelectStatus={async (status, note) => {
           if (!pickerItem) return;

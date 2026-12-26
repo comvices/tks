@@ -21,18 +21,19 @@ interface MonthlyPdfReportViewProps {
   students: Student[];
   attendanceDays: AttendanceDay[];
   allDayRecords: AttendanceRecord[];
-  notifications: ParentNotification[];
+  notifications?: ParentNotification[];
   scopedClassrooms?: string[];
   classrooms?: string[];
+  onLogExport?: (summary: string, targetLabel: string) => void;
 }
 
 export function MonthlyPdfReportView({
   students,
   attendanceDays,
   allDayRecords,
-  notifications,
   scopedClassrooms,
   classrooms = [],
+  onLogExport,
 }: MonthlyPdfReportViewProps) {
   const reportRef = useRef<HTMLDivElement | null>(null);
 
@@ -142,11 +143,6 @@ export function MonthlyPdfReportView({
     }
 
     const avgRate = totalCap > 0 ? (((present + late) / totalCap) * 100).toFixed(2) : '100.00';
-    const monthNotifs = notifications.filter(
-      (n) =>
-        n.dateKey.startsWith(activeMonth) &&
-        (!scopedClassrooms || scopedClassrooms.includes(n.classroom))
-    ).length;
 
     return {
       schoolDays: monthDays.length,
@@ -156,9 +152,8 @@ export function MonthlyPdfReportView({
       leave,
       absent,
       avgRate,
-      monthNotifs,
     };
-  }, [monthDays, notifications, scopedActiveStudents.length, activeMonth, scopedClassrooms]);
+  }, [monthDays, scopedActiveStudents.length]);
 
   // Per-student monthly attendance ledger
   const perStudentRows = useMemo(() => {
@@ -393,7 +388,12 @@ export function MonthlyPdfReportView({
         reportMode === 'per_student'
           ? `_รายบุคคล_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}`
           : '';
-      pdf.save(`รายงานเช็คชื่อหน้าเสาธง_โรงเรียนธรรมโฆสิต_${activeMonth}${suffix}_A4.pdf`);
+      const fileName = `รายงานเช็คชื่อหน้าเสาธง_โรงเรียนธรรมโฆสิต_${activeMonth}${suffix}_A4.pdf`;
+      pdf.save(fileName);
+      onLogExport?.(
+        `ส่งออกรายงานสรุปประจำเดือน PDF (${reportMode === 'per_student' ? 'รายบุคคล' : 'รายวัน'}) เดือน ${activeMonth}`,
+        fileName
+      );
       setExportNotice({
         type: 'success',
         text: fitOnePage
@@ -447,9 +447,11 @@ export function MonthlyPdfReportView({
           { wch: 20 },
         ];
         XLSX.utils.book_append_sheet(workbook, ws, 'สถิติรายบุคคล');
-        XLSX.writeFile(
-          workbook,
-          `สถิติรายบุคคล_${activeMonth}_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}.xlsx`
+        const fileName = `สถิติรายบุคคล_${activeMonth}_${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom}.xlsx`;
+        XLSX.writeFile(workbook, fileName);
+        onLogExport?.(
+          `ส่งออกไฟล์ Excel รายบุคคล เดือน ${activeMonth} (${activeRoom === 'ALL' ? 'ทุกห้อง' : activeRoom})`,
+          fileName
         );
       } else {
         const sheetRows = monthDays.map((d) => ({
@@ -479,7 +481,12 @@ export function MonthlyPdfReportView({
           { wch: 20 },
         ];
         XLSX.utils.book_append_sheet(workbook, ws, 'สรุปรายวัน');
-        XLSX.writeFile(workbook, `สรุปรายวัน_โรงเรียนธรรมโฆสิต_${activeMonth}.xlsx`);
+        const fileName = `สรุปรายวัน_โรงเรียนธรรมโฆสิต_${activeMonth}.xlsx`;
+        XLSX.writeFile(workbook, fileName);
+        onLogExport?.(
+          `ส่งออกไฟล์ Excel สรุปยอดมาเรียนรายวัน เดือน ${activeMonth}`,
+          fileName
+        );
       }
       setExportNotice({
         type: 'success',
@@ -702,9 +709,9 @@ export function MonthlyPdfReportView({
               </p>
             </div>
             <div className="border border-slate-200 rounded-xl p-2.5 bg-slate-50/60">
-              <p className="text-[11px] text-slate-500">แจ้งเตือนผู้ปกครอง</p>
+              <p className="text-[11px] text-slate-500">มาสาย / ลาสะสม</p>
               <p className="text-lg font-bold text-[#0F3D5E] font-mono tabular-nums mt-0.5">
-                {monthSummary.monthNotifs} ครั้ง
+                {monthSummary.late} / {monthSummary.leave} ครั้ง
               </p>
             </div>
           </div>

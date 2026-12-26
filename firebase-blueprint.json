@@ -114,6 +114,10 @@
           "maxLength": 16,
           "description": "Username and password authentication method."
         },
+        "sessionEpoch": {
+          "type": "integer",
+          "description": "Monotonically incremented epoch to force-revoke active sessions across devices."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -638,6 +642,10 @@
           "type": "integer",
           "description": "Default starting behavior score per student each semester (default 100)."
         },
+        "archivedSemesters": {
+          "type": "array",
+          "description": "List of closed/locked semester codes (read-only archive)."
+        },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128,
@@ -866,7 +874,26 @@
         },
         "actionType": {
           "type": "string",
-          "enum": ["attendance_edit", "class_attendance_edit", "academic_setup", "holiday_toggle", "semester_change", "classroom_promote", "role_change", "seed_cleanup", "db_maintenance", "settings_update", "behavior_indicator", "behavior_record"],
+          "enum": [
+            "attendance_edit",
+            "class_attendance_edit",
+            "academic_setup",
+            "holiday_toggle",
+            "semester_change",
+            "semester_archive",
+            "classroom_promote",
+            "classroom_manage",
+            "role_change",
+            "seed_cleanup",
+            "db_maintenance",
+            "settings_update",
+            "behavior_indicator",
+            "behavior_record",
+            "data_export",
+            "system_backup",
+            "pdpa_consent",
+            "security_session"
+          ],
           "maxLength": 32
         },
         "summary": {
@@ -1123,6 +1150,49 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PdpaConsent": {
+      "title": "PdpaConsent",
+      "description": "PDPA parental consent record per student for attendance notifications, photo verification, and analytics.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "enum": ["dhammakhosit"], "maxLength": 32 },
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "classroom": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "consentStatus": { "type": "string", "enum": ["pending", "consented", "declined"], "maxLength": 16 },
+        "allowAttendanceAlert": { "type": "boolean" },
+        "allowPhotoVerify": { "type": "boolean" },
+        "allowAcademicAnalytics": { "type": "boolean" },
+        "parentSignerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "consentMethod": { "type": "string", "enum": ["paper", "digital_parent", "verbal_verified"], "maxLength": 24 },
+        "consentDateKey": { "type": "string", "maxLength": 16 },
+        "note": { "type": "string", "maxLength": 300 },
+        "recordedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId",
+        "studentId",
+        "studentCode",
+        "studentName",
+        "classroom",
+        "consentStatus",
+        "allowAttendanceAlert",
+        "allowPhotoVerify",
+        "allowAcademicAnalytics",
+        "parentSignerName",
+        "consentMethod",
+        "consentDateKey",
+        "note",
+        "recordedByUid",
+        "recordedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1197,6 +1267,10 @@
     "/classAttendanceRecords/{recordId}": {
       "schema": { "$ref": "#/entities/ClassAttendanceRecord" },
       "description": "Individual student per-period attendance records with flagpole cross-check."
+    },
+    "/pdpaConsents/{studentId}": {
+      "schema": { "$ref": "#/entities/PdpaConsent" },
+      "description": "PDPA parental consent preferences and verification logs per student."
     }
   }
 }

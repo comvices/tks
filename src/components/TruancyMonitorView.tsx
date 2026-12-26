@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
-  Bell,
   CheckCircle2,
   Clock,
   Copy,
@@ -50,7 +49,7 @@ interface TruancyMonitorViewProps {
   sessions: ClassAttendanceSession[];
   classRecords: ClassAttendanceRecord[];
   flagpoleDayRecords: AttendanceRecord[];
-  notifications: ParentNotification[];
+  notifications?: ParentNotification[];
   behaviorIndicators: BehaviorIndicator[];
   onSendTruancyAlert: (params: {
     student: Student;
@@ -87,7 +86,7 @@ export function TruancyMonitorView({
   sessions,
   classRecords,
   flagpoleDayRecords,
-  notifications,
+  notifications = [],
   behaviorIndicators,
   onSendTruancyAlert,
   onRecordQuickBehavior,
@@ -97,6 +96,7 @@ export function TruancyMonitorView({
   const [riskFilter, setRiskFilter] = useState<RiskFilter>('RISK_ONLY');
   const [searchTerm, setSearchTerm] = useState('');
   const [sendingStudentId, setSendingStudentId] = useState<string | null>(null);
+  const [followedUpKeys, setFollowedUpKeys] = useState<string[]>([]);
   const [toast, setToast] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -172,15 +172,21 @@ export function TruancyMonitorView({
   }, [classRecords, selectedDate]);
 
   const sentTruancyByStudent = useMemo(() => {
-    const map = new Map<string, ParentNotification>();
+    const map = new Map<string, boolean>();
     for (const n of notifications) {
       if (n.dateKey !== selectedDate) continue;
       if (n.id.startsWith('truancy_') || n.message.includes('ติดตามเข้าเรียน')) {
-        map.set(n.studentId, n);
+        map.set(n.studentId, true);
+      }
+    }
+    const prefix = `${selectedDate}:`;
+    for (const key of followedUpKeys) {
+      if (key.startsWith(prefix)) {
+        map.set(key.slice(prefix.length), true);
       }
     }
     return map;
-  }, [notifications, selectedDate]);
+  }, [notifications, followedUpKeys, selectedDate]);
 
   // Precompute cross-check matrix row for each student
   const studentRows = useMemo(() => {
@@ -347,18 +353,20 @@ export function TruancyMonitorView({
         absentPeriods: row.absentPeriods,
         flagpoleStatus: row.flagpoleStatus,
       });
+      const followKey = `${selectedDate}:${row.student.id}`;
+      setFollowedUpKeys((prev) => (prev.includes(followKey) ? prev : [...prev, followKey]));
       const copied = res.lineText ? await copyTextToClipboard(res.lineText) : false;
       showToastMsg(
         'success',
         copied
-          ? `บันทึกติดตาม ${row.student.fullName} และคัดลอกข้อความแจ้งเตือน LINE แล้ว พร้อมวางส่งทันที`
-          : `บันทึกติดตาม ${row.student.fullName} ในระบบแล้ว — กดปุ่มคัดลอกด้านขวาเพื่อวางส่งใน LINE`,
+          ? `คัดลอกข้อความติดตาม ${row.student.fullName} สำหรับส่ง LINE แล้ว พร้อมวางส่งทันที`
+          : `สร้างข้อความติดตาม ${row.student.fullName} แล้ว — กดปุ่มคัดลอกด้านขวาเพื่อวางส่งใน LINE`,
         res.lineText
       );
     } catch (err) {
       showToastMsg(
         'error',
-        err instanceof Error ? err.message : 'ไม่สามารถบันทึกและคัดลอกข้อความแจ้งเตือนได้'
+        err instanceof Error ? err.message : 'ไม่สามารถสร้างข้อความติดตามได้'
       );
     } finally {
       setSendingStudentId(null);
@@ -557,14 +565,14 @@ export function TruancyMonitorView({
 
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-1">
             <div className="flex items-center justify-between text-xs font-semibold text-emerald-900">
-              <span>แจ้งเตือนติดตามแล้ววันนี้</span>
-              <Bell className="w-4 h-4 text-emerald-700" />
+              <span>คาบที่เช็คชื่อแล้ววันนี้</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
             </div>
             <p className="text-2xl font-bold font-mono tabular-nums text-emerald-950">
-              {kpi.alertedCount}{' '}
-              <span className="text-xs font-normal text-emerald-800">คน</span>
+              {kpi.recordedSessions}{' '}
+              <span className="text-xs font-normal text-emerald-800">คาบ</span>
             </p>
-            <p className="text-[11px] text-emerald-800">ป้องกันแจ้งซ้ำอัตโนมัติ</p>
+            <p className="text-[11px] text-emerald-800">จากคาบสอนที่มีการบันทึกวันนี้</p>
           </div>
         </div>
 
@@ -760,7 +768,7 @@ export function TruancyMonitorView({
                               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0F3D5E] hover:bg-[#0b2e47] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Copy className="w-3.5 h-3.5" />
-                              {isSending ? 'กำลังบันทึก...' : 'คัดลอกแจ้งเตือน LINE'}
+                              {isSending ? 'กำลังสร้าง...' : 'คัดลอกติดตาม LINE'}
                             </button>
                           ) : null
                         )}
@@ -788,7 +796,7 @@ export function TruancyMonitorView({
                     </th>
                   ))}
                   <th className="text-left font-semibold px-3 py-3 whitespace-nowrap">การประเมินผล</th>
-                  <th className="text-right font-semibold px-4 py-3 whitespace-nowrap">จัดการ / แจ้งเตือน</th>
+                  <th className="text-right font-semibold px-4 py-3 whitespace-nowrap">การดำเนินการ</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -922,7 +930,7 @@ export function TruancyMonitorView({
                                 className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F3D5E] hover:bg-[#0b2e47] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                               >
                                 <Copy className="w-3.5 h-3.5" />
-                                {isSending ? 'กำลังบันทึก...' : 'คัดลอกแจ้งเตือน LINE'}
+                                {isSending ? 'กำลังสร้าง...' : 'คัดลอกติดตาม LINE'}
                               </button>
                             ) : (
                               <span className="text-[11px] text-slate-400">รอครูติดตาม</span>

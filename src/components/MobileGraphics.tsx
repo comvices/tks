@@ -1,12 +1,11 @@
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Calendar, KeyRound, LogOut, User } from 'lucide-react';
+import { BellRing, Calendar, KeyRound, LogOut, User } from 'lucide-react';
 import schoolCourtyardImg from '../assets/images/school_courtyard_1794552101083.jpg';
 import { SCHOOL_LOCATION, SCHOOL_LOGO_URL, SCHOOL_NAME } from '../types/attendance';
 
 /**
- * Subtle colorful watercolor glow & crisp architectural/botanical line-art backdrop
- * behind the main scroll viewport on Phone & Tablet (< lg)
+ * Subtle decorative background line-art for mobile & tablet workspace (< lg)
  */
 export function MobileCanvasLineArtBackdrop() {
   return (
@@ -14,88 +13,37 @@ export function MobileCanvasLineArtBackdrop() {
       className="no-print lg:hidden pointer-events-none select-none fixed inset-0 z-0 overflow-hidden"
       aria-hidden="true"
     >
-      {/* Top-right sky & emerald soft wash */}
-      <div
-        className="absolute -top-12 -right-16 w-72 h-72 rounded-full opacity-70"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(14,165,233,0.16) 0%, rgba(16,185,129,0.10) 48%, rgba(255,255,255,0) 74%)',
-        }}
-      />
-      {/* Mid-left warm amber & rose wash */}
-      <div
-        className="absolute top-1/3 -left-20 w-64 h-64 rounded-full opacity-65"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(245,158,11,0.14) 0%, rgba(244,63,94,0.06) 48%, rgba(255,255,255,0) 74%)',
-        }}
-      />
-      {/* Bottom-right navy & teal wash */}
-      <div
-        className="absolute bottom-12 -right-16 w-72 h-72 rounded-full opacity-70"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(15,61,94,0.12) 0%, rgba(56,189,248,0.10) 48%, rgba(255,255,255,0) 74%)',
-        }}
-      />
-
-      {/* Fine Vector Line-Art Sweeps */}
       <svg
-        viewBox="0 0 420 760"
-        preserveAspectRatio="none"
-        className="absolute inset-0 w-full h-full opacity-75"
+        viewBox="0 0 640 960"
+        preserveAspectRatio="xMidYMid slice"
+        className="w-full h-full opacity-55"
       >
         <defs>
           <linearGradient id="mcLineTop" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.22" />
-            <stop offset="55%" stopColor="#10B981" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.20" />
+            <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#10B981" stopOpacity="0.12" />
           </linearGradient>
           <linearGradient id="mcLineBottom" x1="1" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#8B5CF6" stopOpacity="0.16" />
-            <stop offset="50%" stopColor="#0EA5E9" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.18" />
+            <stop offset="0%" stopColor="#0F3D5E" stopOpacity="0.12" />
+            <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.12" />
           </linearGradient>
         </defs>
 
-        {/* Upper delicate wave contours */}
         <path
-          d="M-20,120 C90,72 190,170 310,115 C368,88 405,105 445,86"
+          d="M-40,175 C120,105 260,220 440,150 C540,112 610,142 680,115"
           fill="none"
           stroke="url(#mcLineTop)"
-          strokeWidth="1.4"
+          strokeWidth="1.5"
           strokeLinecap="round"
         />
         <path
-          d="M-20,138 C105,94 205,186 322,134 C376,110 410,124 445,108"
-          fill="none"
-          stroke="url(#mcLineTop)"
-          strokeWidth="1"
-          strokeDasharray="5 7"
-          strokeLinecap="round"
-        />
-
-        {/* Lower flowing line contours */}
-        <path
-          d="M-25,605 C85,555 185,650 305,595 C365,568 405,585 445,565"
+          d="M-40,780 C130,715 310,835 500,750 C580,715 625,738 680,712"
           fill="none"
           stroke="url(#mcLineBottom)"
           strokeWidth="1.4"
-          strokeLinecap="round"
-        />
-        <path
-          d="M-25,624 C95,580 198,668 318,616 C375,592 412,605 445,588"
-          fill="none"
-          stroke="url(#mcLineBottom)"
-          strokeWidth="1"
           strokeDasharray="4 6"
           strokeLinecap="round"
         />
-
-        {/* Subtle geometric line-art accents */}
-        <circle cx="372" cy="112" r="22" fill="none" stroke="#10B981" strokeOpacity="0.16" strokeWidth="1.2" />
-        <circle cx="372" cy="112" r="13" fill="none" stroke="#0EA5E9" strokeOpacity="0.18" strokeWidth="1" strokeDasharray="3 4" />
-        <circle cx="48" cy="596" r="18" fill="none" stroke="#F59E0B" strokeOpacity="0.18" strokeWidth="1.2" />
       </svg>
     </div>
   );
@@ -414,57 +362,234 @@ export function TruancyRadarGraphic({
 }
 
 /**
- * Compact animated merit-star & conduct balance SVG for BehaviorManageView on Phone & Tablet (< xl)
+ * Live animated conduct & merit hero graphic matching FlagpoleSceneGraphic on Phone & Tablet (< xl)
  */
 export function BehaviorBalanceGraphic({
   activeIndicatorsCount,
   baseScore,
+  avgScore,
+  totalStudents = 0,
+  excellentCount = 0,
+  normalCount = 0,
+  watchCount = 0,
+  criticalCount = 0,
+  meritEvents = 0,
+  demeritEvents = 0,
 }: {
   activeIndicatorsCount: number;
   baseScore: number;
+  avgScore?: number;
+  totalStudents?: number;
+  excellentCount?: number;
+  normalCount?: number;
+  watchCount?: number;
+  criticalCount?: number;
+  meritEvents?: number;
+  demeritEvents?: number;
 }) {
+  const prefersReducedMotion = useReducedMotion();
+  const safeAvg = avgScore ?? baseScore;
+  const maxRef = Math.max(baseScore, 100, safeAvg);
+  const ratioPct = Math.max(0, Math.min(100, Math.round((safeAvg / maxRef) * 100)));
+
+  const radius = 40;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (ratioPct / 100) * circumference;
+
+  const safeTotal = Math.max(1, totalStudents);
+  const excPct = totalStudents > 0 ? (excellentCount / safeTotal) * 100 : 0;
+  const normPct = totalStudents > 0 ? (normalCount / safeTotal) * 100 : 0;
+  const watchPct = totalStudents > 0 ? (watchCount / safeTotal) * 100 : 0;
+  const critPct = totalStudents > 0 ? (criticalCount / safeTotal) * 100 : 0;
+  const isAllExcellent = totalStudents > 0 && watchCount === 0 && criticalCount === 0;
+
   return (
-    <div className="xl:hidden relative overflow-hidden flex items-center gap-3 rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/85 via-white to-emerald-50/80 px-3.5 py-3">
-      <svg
-        viewBox="0 0 120 60"
-        className="pointer-events-none select-none absolute right-0 top-0 h-full w-28 opacity-60"
-        aria-hidden="true"
-      >
-        <path d="M25,60 C55,20 88,36 120,6" fill="none" stroke="#F59E0B" strokeOpacity="0.28" strokeWidth="1.5" />
-        <path d="M46,60 C72,30 98,42 120,22" fill="none" stroke="#10B981" strokeOpacity="0.28" strokeWidth="1.3" strokeDasharray="3 4" />
-      </svg>
+    <div className="xl:hidden relative overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-[#FFFDF4] via-white to-[#EEF8F4] p-3.5 sm:p-4">
+      <div className="flex items-center justify-between gap-3 sm:gap-4">
+        {/* Left: Compact Illustrated Scene + Live Summary */}
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+          <div className="w-20 h-[68px] sm:w-28 sm:h-20 rounded-xl bg-gradient-to-b from-amber-50 via-white to-emerald-50 border border-amber-200/80 shrink-0 relative overflow-hidden flex items-center justify-center">
+            <svg viewBox="0 0 112 80" className="w-full h-full" aria-hidden="true">
+              <defs>
+                <linearGradient id="bhBgGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#FEF3C7" stopOpacity="0.85" />
+                  <stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.6" />
+                  <stop offset="100%" stopColor="#D1FAE5" stopOpacity="0.85" />
+                </linearGradient>
+                <linearGradient id="bhStarGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#FDE047" />
+                  <stop offset="100%" stopColor="#F59E0B" />
+                </linearGradient>
+              </defs>
+              <rect width="112" height="80" fill="url(#bhBgGrad)" />
+              <path
+                d="M0 64 Q40 50 76 60 Q98 66 112 56 L112 80 L0 80 Z"
+                fill="#A7F3D0"
+                fillOpacity="0.55"
+              />
+              {/* Soft Orbit Rings */}
+              <circle cx="38" cy="36" r="22" fill="#FEF3C7" fillOpacity="0.65" stroke="#FCD34D" strokeWidth="1" strokeDasharray="3 3" />
+              <circle cx="76" cy="40" r="18" fill="#D1FAE5" fillOpacity="0.7" stroke="#6EE7B7" strokeWidth="1" />
+              {/* Merit Star */}
+              <motion.g
+                initial={false}
+                animate={
+                  prefersReducedMotion
+                    ? { scale: 1 }
+                    : { scale: isAllExcellent ? [1, 1.08, 1] : 1 }
+                }
+                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                style={{ transformOrigin: '38px 36px' }}
+              >
+                <path
+                  d="M38,18 L42.7,29.1 L54.7,30.2 L45.6,38.1 L48.3,49.8 L38,43.5 L27.7,49.8 L30.4,38.1 L21.3,30.2 L33.3,29.1 Z"
+                  fill="url(#bhStarGrad)"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+              </motion.g>
+              {/* Conduct Shield */}
+              <g>
+                <path
+                  d="M76,24 L89,29 V39 C89,47.5 83.2,54 76,57.2 C68.8,54 63,47.5 63,39 V29 Z"
+                  fill={criticalCount > 0 ? '#E11D48' : watchCount > 0 ? '#D97706' : '#059669'}
+                  stroke="#FFFFFF"
+                  strokeWidth="1.8"
+                />
+                {criticalCount > 0 ? (
+                  <path d="M76,33 V42 M76,46.5 V47" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+                ) : (
+                  <path
+                    d="M70.5,40.5 L74.5,44.5 L82,36"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+              </g>
+            </svg>
+          </div>
 
-      <svg viewBox="0 0 76 54" className="relative z-10 w-16 h-12 shrink-0" aria-hidden="true">
-        <circle cx="24" cy="28" r="18" fill="#FEF3C7" stroke="#FCD34D" strokeWidth="1" />
-        <circle cx="54" cy="26" r="15" fill="#D1FAE5" stroke="#6EE7B7" strokeWidth="1" />
-        <path
-          d="M24,13 L27.6,21.5 L36.8,22.4 L29.8,28.5 L31.9,37.5 L24,32.7 L16.1,37.5 L18.2,28.5 L11.2,22.4 L20.4,21.5 Z"
-          fill="#F59E0B"
-          stroke="#FFFFFF"
-          strokeWidth="1.4"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M54,13 L64,17 V25 C64,31.5 59.6,36.4 54,38.8 C48.4,36.4 44,31.5 44,25 V17 Z"
-          fill="#059669"
-          stroke="#FFFFFF"
-          strokeWidth="1.4"
-        />
-        <path
-          d="M50,26 L53,29 L58.5,23"
-          fill="none"
-          stroke="#FFFFFF"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500">
+              <span className="font-semibold text-[#0F3D5E]">ความประพฤติ</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{totalStudents} คน</span>
+              <span className="hidden sm:inline" aria-hidden="true">·</span>
+              <span className="hidden sm:inline font-mono tabular-nums">
+                {activeIndicatorsCount} ตัวชี้วัด
+              </span>
+            </div>
 
-      <div className="relative z-10 min-w-0">
-        <p className="text-xs font-bold text-slate-900">คะแนนความประพฤติ &amp; วินัยเชิงบวก</p>
-        <p className="text-[11px] text-slate-600 font-mono tabular-nums">
-          ตั้งต้น {baseScore} คะแนน · {activeIndicatorsCount} ตัวชี้วัดที่เปิดใช้
-        </p>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                เฉลี่ย{' '}
+                <span className="font-mono tabular-nums text-emerald-700">{safeAvg}</span>{' '}
+                <span className="text-xs sm:text-sm font-semibold text-slate-500">/ {baseScore}</span>
+              </h3>
+              {(meritEvents > 0 || demeritEvents > 0) && (
+                <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                  <span className="text-emerald-700 font-semibold">+{meritEvents}</span>
+                  {' / '}
+                  <span className="text-red-700 font-semibold">-{demeritEvents}</span>
+                  {' ครั้ง'}
+                </span>
+              )}
+            </div>
+
+            {/* Live Stacked Conduct Proportion Bar */}
+            <div className="w-full max-w-lg pt-0.5">
+              <div className="h-2 sm:h-2.5 w-full rounded-full bg-slate-200/80 overflow-hidden flex">
+                {excPct > 0 && (
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${excPct}%` }}
+                    transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: 'easeOut' }}
+                    className="h-full bg-emerald-600"
+                    title={`ดีเยี่ยม ${excellentCount} คน`}
+                  />
+                )}
+                {normPct > 0 && (
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${normPct}%` }}
+                    transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: 'easeOut' }}
+                    className="h-full bg-sky-500"
+                    title={`ดี/ปกติ ${normalCount} คน`}
+                  />
+                )}
+                {watchPct > 0 && (
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${watchPct}%` }}
+                    transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: 'easeOut' }}
+                    className="h-full bg-amber-500"
+                    title={`เฝ้าระวัง ${watchCount} คน`}
+                  />
+                )}
+                {critPct > 0 && (
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${critPct}%` }}
+                    transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: 'easeOut' }}
+                    className="h-full bg-red-600"
+                    title={`ดูแลพิเศษ ${criticalCount} คน`}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Animated Circular Behavior Score Ring Gauge */}
+        <div className="flex items-center shrink-0">
+          <div className="relative w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center">
+            <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
+              <circle
+                cx="50"
+                cy="50"
+                r={radius}
+                fill="none"
+                stroke="#E2E8F0"
+                strokeWidth="8"
+              />
+              <motion.circle
+                cx="50"
+                cy="50"
+                r={radius}
+                fill="none"
+                stroke={
+                  safeAvg >= 95
+                    ? '#059669'
+                    : safeAvg >= 80
+                      ? '#0284C7'
+                      : safeAvg >= 60
+                        ? '#D97706'
+                        : '#DC2626'
+                }
+                strokeWidth="8"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                initial={false}
+                animate={{ strokeDashoffset }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.45, ease: [0.16, 1, 0.3, 1] }
+                }
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-sm sm:text-lg font-bold text-slate-900 font-mono tabular-nums leading-none">
+                {Math.round(safeAvg)}
+              </span>
+              <span className="text-[9px] sm:text-[10px] text-slate-500 mt-0.5">คะแนน</span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -1065,6 +1190,8 @@ export function TeacherMobilePhotoHeader({
   selectedDate,
   maxDate,
   onDateChange,
+  onOpenSecurityAlerts,
+  alertBadgeCount = 0,
   onChangePassword,
   onSignOut,
 }: {
@@ -1075,6 +1202,8 @@ export function TeacherMobilePhotoHeader({
   selectedDate: string;
   maxDate: string;
   onDateChange: (nextDate: string) => void;
+  onOpenSecurityAlerts?: () => void;
+  alertBadgeCount?: number;
   onChangePassword: () => void;
   onSignOut: () => void;
 }) {
@@ -1223,6 +1352,22 @@ export function TeacherMobilePhotoHeader({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenSecurityAlerts && (
+                <button
+                  type="button"
+                  onClick={onOpenSecurityAlerts}
+                  className="relative min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/12 hover:bg-white/22 border border-white/20 text-white cursor-pointer transition-colors"
+                  aria-label="ศูนย์แจ้งเตือน ซิงค์ และความปลอดภัย"
+                  title="ศูนย์แจ้งเตือน ซิงค์ และความปลอดภัย"
+                >
+                  <BellRing className="w-4 h-4" />
+                  {alertBadgeCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold font-mono flex items-center justify-center">
+                      {alertBadgeCount > 9 ? '9+' : alertBadgeCount}
+                    </span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onChangePassword}

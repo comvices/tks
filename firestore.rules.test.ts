@@ -135,6 +135,61 @@ export const ADVERSARIAL_SECURITY_CASES = [
     },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Non-Admin Modifying schoolSettings.archivedSemesters',
+    collection: 'schoolSettings',
+    docId: 'dhammakhosit',
+    operation: 'update',
+    auth: {
+      uid: 'student-affairs-1',
+      email: 'affairs1@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
+    payload: { archivedSemesters: ['2568-1'] },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Advisor Writing PDPA Consent for Another Classroom',
+    collection: 'pdpaConsents',
+    docId: 'stu_in_p5_1',
+    operation: 'create',
+    auth: {
+      uid: 'advisor-p4-1',
+      email: 'advisor41@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
+    payload: { studentId: 'stu_in_p5_1', classroom: 'ป.5/1', consentStatus: 'consented' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 15,
+    name: 'Executive Writing Non-Export Audit Log Type',
+    collection: 'auditLogs',
+    operation: 'create',
+    auth: {
+      uid: 'executive-1',
+      email: 'director@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
+    payload: { actionType: 'role_change' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 16,
+    name: 'User Escalating Role While Updating Self sessionEpoch',
+    collection: 'users',
+    docId: 'teacher-1',
+    operation: 'update',
+    auth: {
+      uid: 'teacher-1',
+      email: 'teacher1@user.dhammakhosit.ac.th',
+      firebase: { sign_in_provider: 'password' },
+    },
+    payload: { sessionEpoch: 2, role: 'admin' },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;
 
 export const DIRTY_DOZEN_CASES = ADVERSARIAL_SECURITY_CASES;

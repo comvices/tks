@@ -52,6 +52,9 @@ import {
   INITIAL_ADMIN_USERNAME,
   normalizeUserRole,
   ParentNotification,
+  PdpaConsentMethod,
+  PdpaConsentRecord,
+  PdpaConsentStatus,
   SCHOOL_ID,
   SchoolSettings,
   STANDARD_GRADE_LEVELS,
@@ -293,6 +296,12 @@ export function normalizeUserProfile(raw: Record<string, unknown>): UserProfile 
     assignedSubjects: cleanSubjects,
     active: typeof raw.active === 'boolean' ? raw.active : true,
     authProvider: 'password',
+    sessionEpoch:
+      typeof raw.sessionEpoch === 'number' &&
+      Number.isInteger(raw.sessionEpoch) &&
+      raw.sessionEpoch >= 1
+        ? raw.sessionEpoch
+        : 1,
     needsSchemaAlignment,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
@@ -352,6 +361,7 @@ async function commitInitialAdminBootstrap(user: User, displayName: string): Pro
       assignedRooms: [] as string[],
       assignedSubjects: [] as string[],
       active: true,
+      sessionEpoch: 1,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -561,6 +571,7 @@ export async function ensureUserAndAdmin(
           assignedRooms: [] as string[],
           assignedSubjects: [] as string[],
           active: true,
+          sessionEpoch: 1,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -712,13 +723,11 @@ export async function seedInitialSchoolData(user: User, displayName: string): Pr
       await daysBatch.commit();
     }
 
-    // Batch 3 & 4: Recent historical attendance deviations + parent notifications
+    // Batch 3: Recent historical attendance deviations
     if (recordsSnap.empty) {
       const pastDays = semesterDates.filter((d) => d.dateKey < todayKey).slice(-6);
       if (pastDays.length > 0) {
         const detailBatch = writeBatch(db);
-        const ackBatch = writeBatch(db);
-        let hasAcks = false;
 
         const sampleNotes: Record<'absent' | 'late' | 'leave', string[]> = {
           absent: ['ไม่มาเข้าแถวและยังไม่ติดต่อกลับ', 'ขาดเรียนไม่ทราบสาเหตุ'],
@@ -731,7 +740,7 @@ export async function seedInitialSchoolData(user: User, displayName: string): Pr
           const stuB = SEED_ROSTER[(idx * 7 + 3) % SEED_ROSTER.length];
           const stuC = SEED_ROSTER[(idx * 11 + 8) % SEED_ROSTER.length];
 
-          // Absent student + notification (must be created with deliveryStatus: 'sent')
+          // Absent student
           const recARef = doc(db, 'attendanceRecords', `${day.dateKey}_${stuA.id}`);
           detailBatch.set(recARef, {
             schoolId: SCHOOL_ID,
@@ -749,40 +758,10 @@ export async function seedInitialSchoolData(user: User, displayName: string): Pr
             verifiedAtIso: '',
             recordedByUid: user.uid,
             recordedByName: safeDisplayName,
-            parentNotified: true,
+            parentNotified: false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-
-          const notifRef = doc(db, 'parentNotifications', `notif_${day.dateKey}_${stuA.id}`);
-          detailBatch.set(notifRef, {
-            schoolId: SCHOOL_ID,
-            dateKey: day.dateKey,
-            studentId: stuA.id,
-            studentName: stuA.fullName,
-            classroom: stuA.classroom,
-            parentName: stuA.parentName,
-            status: 'absent',
-            message: `แจ้งเตือนจากโรงเรียนธรรมโฆสิต: ${stuA.fullName} (${stuA.classroom}) ขาดเรียนช่วงเข้าแถวหน้าเสาธง วันที่ ${formatThaiShortDate(day.dateKey)}`,
-            channel: 'app',
-            deliveryStatus: 'sent',
-            parentReply: '',
-            acknowledgedAtIso: '',
-            sentByUid: user.uid,
-            sentByName: safeDisplayName,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-
-          if (idx < pastDays.length - 1) {
-            hasAcks = true;
-            ackBatch.update(notifRef, {
-              deliveryStatus: 'acknowledged',
-              parentReply: 'รับทราบครับ/ค่ะ น้องไม่สบายจะส่งใบลาตามหลัง',
-              acknowledgedAtIso: `${day.dateKey}T09:15:00+07:00`,
-              updatedAt: serverTimestamp(),
-            });
-          }
 
           // Late student
           const recBRef = doc(db, 'attendanceRecords', `${day.dateKey}_${stuB.id}`);
@@ -834,9 +813,6 @@ export async function seedInitialSchoolData(user: User, displayName: string): Pr
         });
 
         await detailBatch.commit();
-        if (hasAcks) {
-          await ackBatch.commit();
-        }
       }
     }
   } catch (error) {
@@ -922,7 +898,7 @@ export async function saveStudentAttendance(params: {
     else if (st === 'absent') absentCount += 1;
   });
 
-  const shouldAutoNotify = autoNotifyParent && (status === 'absent' || status === 'late');
+  const shouldAutoNotify = false;
 
   const recordId = `${dateKey}_${student.id}`;
   const recordRef = doc(db, 'attendanceRecords', recordId);
@@ -943,7 +919,7 @@ export async function saveStudentAttendance(params: {
     verifiedAtIso !== undefined ? verifiedAtIso : serverRecord?.verifiedAtIso || '',
     40
   );
-  const parentNotified = shouldAutoNotify || Boolean(serverRecord?.parentNotified);
+  const parentNotified = false;
 
   const batch = writeBatch(db);
 
@@ -1014,49 +990,7 @@ export async function saveStudentAttendance(params: {
     });
   }
 
-  let lineText = '';
-
-  if (shouldAutoNotify) {
-    const notifStatus: 'absent' | 'late' = status === 'late' ? 'late' : 'absent';
-    const notifId = `notif_${dateKey}_${student.id}`;
-    const notifRef = doc(db, 'parentNotifications', notifId);
-    const notifSnap = await getDoc(notifRef);
-    const statusLabel = notifStatus === 'absent' ? 'ขาดเรียนหน้าเสาธง' : 'มาเรียนสาย';
-    const msg = clampStr(
-      `แจ้งเตือนด่วนจากโรงเรียนธรรมโฆสิต: ${student.fullName} (${student.classroom}) ${statusLabel} วันที่ ${formatThaiShortDate(dateKey)}${safeNote ? ` · หมายเหตุ: ${safeNote}` : ''}`,
-      BLUEPRINT_LIMITS.MAX_MESSAGE
-    );
-    lineText = formatLineAttendanceMessage({
-      studentName: student.fullName,
-      classroom: student.classroom,
-      numberInRoom: student.numberInRoom,
-      parentName: student.parentName,
-      status: notifStatus,
-      dateKey,
-      note: safeNote,
-    });
-
-    if (!notifSnap.exists()) {
-      batch.set(notifRef, {
-        schoolId: SCHOOL_ID,
-        dateKey,
-        studentId: student.id,
-        studentName: clampStr(student.fullName, BLUEPRINT_LIMITS.MAX_NAME),
-        classroom: clampStr(student.classroom, BLUEPRINT_LIMITS.MAX_ROOM),
-        parentName: clampStr(student.parentName, BLUEPRINT_LIMITS.MAX_NAME),
-        status: notifStatus,
-        message: msg,
-        channel: 'app',
-        deliveryStatus: 'sent',
-        parentReply: '',
-        acknowledgedAtIso: '',
-        sentByUid: user.uid,
-        sentByName: safeTeacherName,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  }
+  const lineText = '';
 
   try {
     await batch.commit();
@@ -1185,88 +1119,6 @@ export async function confirmDailySummary(params: {
     handleFirestoreError(error, OperationType.WRITE, `attendanceDays/${dateKey}`);
   }
 
-  if (!notifyParents) {
-    return {
-      notifiedCount: 0,
-    };
-  }
-
-  const recByStudent = new Map(dayRecords.map((r) => [r.studentId, r]));
-  const targetStudents = classroom
-    ? allActiveStudents.filter((s) => s.classroom === classroom)
-    : allActiveStudents;
-
-  let notifiedCount = 0;
-
-  try {
-    const missingCandidates: Array<{
-      stu: Student;
-      status: 'absent' | 'late';
-      note: string;
-      notifRef: ReturnType<typeof doc>;
-    }> = [];
-
-    for (const stu of targetStudents) {
-      const rec = recByStudent.get(stu.id);
-      const st = rec?.status || 'present';
-      if (st !== 'absent' && st !== 'late') continue;
-
-      const notifId = `notif_${dateKey}_${stu.id}`;
-      const notifRef = doc(db, 'parentNotifications', notifId);
-      const notifSnap = await getDoc(notifRef);
-      if (!notifSnap.exists()) {
-        missingCandidates.push({
-          stu,
-          status: st,
-          note: rec?.note || '',
-          notifRef,
-        });
-      }
-    }
-
-    if (missingCandidates.length > 0) {
-      const chunkSize = 400;
-      for (let i = 0; i < missingCandidates.length; i += chunkSize) {
-        const chunk = missingCandidates.slice(i, i + chunkSize);
-        const batch = writeBatch(db);
-        for (const item of chunk) {
-          const statusLabel = item.status === 'absent' ? 'ขาดเรียนหน้าเสาธง' : 'มาเรียนสาย';
-          const safeParent =
-            item.stu.parentName && item.stu.parentName.trim().length >= 2
-              ? clampStr(item.stu.parentName.trim(), BLUEPRINT_LIMITS.MAX_NAME)
-              : 'ผู้ปกครองนักเรียน';
-          const msg = clampStr(
-            `แจ้งเตือนด่วนจากโรงเรียนธรรมโฆสิต: ${item.stu.fullName} (${item.stu.classroom}) ${statusLabel} วันที่ ${formatThaiShortDate(dateKey)}${item.note ? ` · หมายเหตุ: ${item.note}` : ''}`,
-            BLUEPRINT_LIMITS.MAX_MESSAGE
-          );
-
-          batch.set(item.notifRef, {
-            schoolId: SCHOOL_ID,
-            dateKey,
-            studentId: item.stu.id,
-            studentName: clampStr(item.stu.fullName, BLUEPRINT_LIMITS.MAX_NAME),
-            classroom: clampStr(item.stu.classroom, BLUEPRINT_LIMITS.MAX_ROOM),
-            parentName: safeParent,
-            status: item.status,
-            message: msg,
-            channel: 'app',
-            deliveryStatus: 'sent',
-            parentReply: '',
-            acknowledgedAtIso: '',
-            sentByUid: user.uid,
-            sentByName: safeTeacherName,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
-        notifiedCount += chunk.length;
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'parentNotifications');
-  }
-
   const lineText = classroom
     ? buildClassroomLineSummaryText({
         dateKey,
@@ -1277,59 +1129,9 @@ export async function confirmDailySummary(params: {
     : undefined;
 
   return {
-    notifiedCount,
+    notifiedCount: 0,
     lineText,
   };
-}
-
-export async function sendManualParentNotification(params: {
-  user: User;
-  teacherName: string;
-  dateKey: string;
-  student: Student;
-  status: 'absent' | 'late';
-  customMessage: string;
-}): Promise<{
-  lineText: string;
-}> {
-  const { user, teacherName, dateKey, student, status, customMessage } = params;
-  const notifId = `notif_${dateKey}_${student.id}_${Date.now()}`;
-  const notifRef = doc(db, 'parentNotifications', notifId);
-
-  const lineText = formatLineAttendanceMessage({
-    studentName: student.fullName,
-    classroom: student.classroom,
-    numberInRoom: student.numberInRoom,
-    parentName: student.parentName,
-    status,
-    dateKey,
-    customMessage,
-  });
-
-  try {
-    await setDoc(notifRef, {
-      schoolId: SCHOOL_ID,
-      dateKey,
-      studentId: student.id,
-      studentName: clampStr(student.fullName, BLUEPRINT_LIMITS.MAX_NAME),
-      classroom: clampStr(student.classroom, BLUEPRINT_LIMITS.MAX_ROOM),
-      parentName: clampStr(student.parentName, BLUEPRINT_LIMITS.MAX_NAME),
-      status,
-      message: clampStr(customMessage, BLUEPRINT_LIMITS.MAX_MESSAGE),
-      channel: 'line',
-      deliveryStatus: 'sent',
-      parentReply: '',
-      acknowledgedAtIso: '',
-      sentByUid: user.uid,
-      sentByName: clampStr(teacherName || 'ครูประจำชั้น', BLUEPRINT_LIMITS.MAX_NAME),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `parentNotifications/${notifId}`);
-  }
-
-  return { lineText };
 }
 
 export async function prepareClassroomLineSummary(params: {
@@ -1349,27 +1151,6 @@ export async function prepareClassroomLineSummary(params: {
     ok: true,
     text,
   };
-}
-
-export async function acknowledgeParentNotification(
-  notificationId: string,
-  parentReply: string
-): Promise<void> {
-  const notifRef = doc(db, 'parentNotifications', notificationId);
-  try {
-    await updateDoc(notifRef, {
-      deliveryStatus: 'acknowledged',
-      parentReply: clampStr(parentReply || 'ผู้ปกครองรับทราบข้อมูลแล้ว', BLUEPRINT_LIMITS.MAX_NOTE),
-      acknowledgedAtIso: new Date().toISOString(),
-      channel: 'app',
-      telegramGroupTitle: deleteField(),
-      telegramDispatchStatus: deleteField(),
-      telegramMessageId: deleteField(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `parentNotifications/${notificationId}`);
-  }
 }
 
 export async function ensureDefaultClassroomsIfEmpty(
@@ -1510,6 +1291,726 @@ export async function toggleClassroomActive(classroomId: string, active: boolean
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `classrooms/${classroomId}`);
+  }
+}
+
+async function commitBatchOps(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += 200) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 200)) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
+
+async function cascadeClassroomChangesInFirestore(params: {
+  actorUser: User;
+  actorName: string;
+  actorRole: UserRole;
+  renameMap?: Map<string, string>;
+  removeRooms?: Set<string>;
+  rosterOnlyTransfer?: boolean;
+}): Promise<{ updatedStudents: number; updatedRecords: number }> {
+  const {
+    actorUser,
+    actorName,
+    actorRole,
+    renameMap = new Map<string, string>(),
+    removeRooms = new Set<string>(),
+    rosterOnlyTransfer = false,
+  } = params;
+
+  if (renameMap.size === 0 && removeRooms.size === 0) {
+    return { updatedStudents: 0, updatedRecords: 0 };
+  }
+
+  const safeActorName = clampStr(actorName || actorUser.displayName || 'เจ้าหน้าที่', BLUEPRINT_LIMITS.MAX_NAME);
+  const batchOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  let updatedStudents = 0;
+  let updatedRecords = 0;
+
+  // 1. Students, PDPA consents, Timetable slots (moved on both rename & student-transfer deletion)
+  const [studentsSnap, pdpaSnap, slotsSnap, daysSnap] = await Promise.all([
+    getDocs(query(collection(db, 'students'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'pdpaConsents'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'timetableSlots'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'attendanceDays'), where('schoolId', '==', SCHOOL_ID))),
+  ]);
+
+  if (renameMap.size > 0) {
+    for (const d of studentsSnap.docs) {
+      const currentRoom = String(d.data().classroom || '');
+      const nextRoom = renameMap.get(currentRoom);
+      if (nextRoom && nextRoom !== currentRoom) {
+        updatedStudents += 1;
+        batchOps.push((b) =>
+          b.update(d.ref, {
+            classroom: clampStr(nextRoom, BLUEPRINT_LIMITS.MAX_ROOM),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    for (const d of pdpaSnap.docs) {
+      const currentRoom = String(d.data().classroom || '');
+      const nextRoom = renameMap.get(currentRoom);
+      if (nextRoom && nextRoom !== currentRoom) {
+        updatedRecords += 1;
+        batchOps.push((b) =>
+          b.update(d.ref, {
+            classroom: clampStr(nextRoom, BLUEPRINT_LIMITS.MAX_ROOM),
+            recordedByUid: actorUser.uid,
+            recordedByName: safeActorName,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    for (const d of slotsSnap.docs) {
+      const currentRoom = String(d.data().classroom || '');
+      const nextRoom = renameMap.get(currentRoom);
+      if (nextRoom && nextRoom !== currentRoom) {
+        updatedRecords += 1;
+        batchOps.push((b) =>
+          b.update(d.ref, {
+            classroom: clampStr(nextRoom, BLUEPRINT_LIMITS.MAX_ROOM),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+  }
+
+  // 2. Attendance days submittedRooms
+  for (const d of daysSnap.docs) {
+    const rawSubmitted = Array.isArray(d.data().submittedRooms)
+      ? (d.data().submittedRooms as unknown[]).filter((r): r is string => typeof r === 'string')
+      : [];
+    if (rawSubmitted.length === 0) continue;
+
+    let changed = false;
+    const nextRooms: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rawSubmitted) {
+      if (removeRooms.has(r)) {
+        changed = true;
+        continue;
+      }
+      const mapped = !rosterOnlyTransfer ? renameMap.get(r) ?? r : r;
+      if (mapped !== r) changed = true;
+      if (mapped.length >= 2 && mapped.length <= BLUEPRINT_LIMITS.MAX_ROOM && !seen.has(mapped)) {
+        seen.add(mapped);
+        nextRooms.push(mapped);
+      }
+    }
+    if (changed) {
+      updatedRecords += 1;
+      batchOps.push((b) =>
+        b.update(d.ref, {
+          submittedRooms: nextRooms.slice(0, 100),
+          updatedByUid: actorUser.uid,
+          updatedByName: safeActorName,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+
+  // 3. Historical attendance & behavior logs (only on rename, not when deleting & transferring students)
+  if (!rosterOnlyTransfer && renameMap.size > 0) {
+    const [attSnap, behSnap, sessSnap, classRecSnap] = await Promise.all([
+      getDocs(query(collection(db, 'attendanceRecords'), where('schoolId', '==', SCHOOL_ID))),
+      getDocs(query(collection(db, 'behaviorRecords'), where('schoolId', '==', SCHOOL_ID))),
+      getDocs(query(collection(db, 'classAttendanceSessions'), where('schoolId', '==', SCHOOL_ID))),
+      getDocs(query(collection(db, 'classAttendanceRecords'), where('schoolId', '==', SCHOOL_ID))),
+    ]);
+
+    for (const snap of [attSnap, behSnap, sessSnap, classRecSnap]) {
+      for (const d of snap.docs) {
+        const currentRoom = String(d.data().classroom || '');
+        const nextRoom = renameMap.get(currentRoom);
+        if (nextRoom && nextRoom !== currentRoom) {
+          updatedRecords += 1;
+          batchOps.push((b) =>
+            b.update(d.ref, {
+              classroom: clampStr(nextRoom, BLUEPRINT_LIMITS.MAX_ROOM),
+              recordedByUid: actorUser.uid,
+              recordedByName: safeActorName,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      }
+    }
+  }
+
+  // 4. Teacher assignedRooms & assignedRoom (Admin only per Firestore security rules)
+  if (actorRole === 'admin') {
+    const usersSnap = await getDocs(query(collection(db, 'users'), where('schoolId', '==', SCHOOL_ID)));
+    for (const d of usersSnap.docs) {
+      const data = d.data();
+      const rawRooms = Array.isArray(data.assignedRooms)
+        ? (data.assignedRooms as unknown[]).filter((r): r is string => typeof r === 'string')
+        : [];
+      if (rawRooms.length === 0) continue;
+
+      let changed = false;
+      const nextRooms: string[] = [];
+      const seen = new Set<string>();
+      for (const r of rawRooms) {
+        if (removeRooms.has(r)) {
+          changed = true;
+          continue;
+        }
+        const mapped = renameMap.get(r) ?? r;
+        if (mapped !== r) changed = true;
+        if (mapped.length >= 2 && mapped.length <= BLUEPRINT_LIMITS.MAX_ROOM && !seen.has(mapped)) {
+          seen.add(mapped);
+          nextRooms.push(mapped);
+        }
+      }
+
+      if (changed) {
+        const uRole = normalizeUserRole(typeof data.role === 'string' ? data.role : undefined);
+        const uSubjects = Array.isArray(data.assignedSubjects)
+          ? (data.assignedSubjects as unknown[]).filter((s): s is string => typeof s === 'string')
+          : [];
+        const slicedRooms = nextRooms.slice(0, 10);
+        const summaryRoom = formatAssignedRoomsSummary(uRole, slicedRooms, uSubjects);
+        updatedRecords += 1;
+        batchOps.push((b) =>
+          b.update(d.ref, {
+            assignedRooms: slicedRooms,
+            assignedRoom: summaryRoom,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+  }
+
+  await commitBatchOps(batchOps);
+  return { updatedStudents, updatedRecords };
+}
+
+export async function createGradeLevelWithRooms(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  gradeLevel: string;
+  roomNumbers: string[];
+}): Promise<{ created: ClassroomEntity[]; skippedExisting: string[] }> {
+  const safeGrade = clampStr(params.gradeLevel, BLUEPRINT_LIMITS.MAX_GRADE_LEVEL);
+  if (!safeGrade) {
+    throw new Error('กรุณาระบุชื่อระดับชั้น');
+  }
+
+  const cleanedRooms = Array.from(
+    new Set(
+      params.roomNumbers
+        .map((r) => clampStr(r, BLUEPRINT_LIMITS.MAX_ROOM_NUMBER))
+        .filter((r) => r.length >= 1)
+    )
+  );
+  if (cleanedRooms.length === 0) {
+    throw new Error('กรุณาระบุหมายเลขห้องอย่างน้อย 1 ห้อง');
+  }
+
+  for (const room of cleanedRooms) {
+    const combined = `${safeGrade}/${room}`;
+    if (combined.length < 2 || combined.length > BLUEPRINT_LIMITS.MAX_ROOM) {
+      throw new Error(`ชื่อห้องเรียน "${combined}" ต้องมีความยาว 2–${BLUEPRINT_LIMITS.MAX_ROOM} ตัวอักษร`);
+    }
+  }
+
+  const created: ClassroomEntity[] = [];
+  const skippedExisting: string[] = [];
+
+  try {
+    const batchOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    for (const room of cleanedRooms) {
+      const displayName = `${safeGrade}/${room}`;
+      const classroomId = makeClassroomDocId(safeGrade, room);
+      const clsRef = doc(db, 'classrooms', classroomId);
+      const snap = await getDoc(clsRef);
+      if (snap.exists()) {
+        const existingData = snap.data() as ClassroomEntity;
+        if (!existingData.active) {
+          batchOps.push((b) =>
+            b.update(clsRef, {
+              active: true,
+              updatedAt: serverTimestamp(),
+            })
+          );
+          created.push({
+            id: classroomId,
+            schoolId: SCHOOL_ID,
+            gradeLevel: safeGrade,
+            roomNumber: room,
+            displayName,
+            sortOrder: computeClassroomSortOrder(safeGrade, room),
+            active: true,
+            ownerId: existingData.ownerId,
+          });
+        } else {
+          skippedExisting.push(displayName);
+        }
+        continue;
+      }
+
+      const sortOrder = computeClassroomSortOrder(safeGrade, room);
+      batchOps.push((b) =>
+        b.set(clsRef, {
+          schoolId: SCHOOL_ID,
+          gradeLevel: safeGrade,
+          roomNumber: room,
+          displayName,
+          sortOrder,
+          active: true,
+          ownerId: params.user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      created.push({
+        id: classroomId,
+        schoolId: SCHOOL_ID,
+        gradeLevel: safeGrade,
+        roomNumber: room,
+        displayName,
+        sortOrder,
+        active: true,
+        ownerId: params.user.uid,
+      });
+    }
+
+    await commitBatchOps(batchOps);
+
+    if (created.length > 0) {
+      await logAuditEvent({
+        actorUser: params.user,
+        actorName: params.actorName,
+        actorRole: params.actorRole,
+        actionType: 'classroom_manage',
+        summary: `เพิ่มระดับชั้น ${safeGrade} จำนวน ${created.length} ห้อง (${created.map((c) => c.displayName).join(', ')})`,
+        targetLabel: safeGrade,
+      });
+    }
+
+    return { created, skippedExisting };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'classrooms');
+  }
+}
+
+export async function editClassroomAndCascade(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  existingClassroom: ClassroomEntity;
+  nextGradeLevel: string;
+  nextRoomNumber: string;
+  nextActive: boolean;
+}): Promise<{ updatedClassroom: ClassroomEntity; updatedStudents: number; updatedRecords: number }> {
+  const safeGrade = clampStr(params.nextGradeLevel, BLUEPRINT_LIMITS.MAX_GRADE_LEVEL);
+  const safeRoom = clampStr(params.nextRoomNumber, BLUEPRINT_LIMITS.MAX_ROOM_NUMBER);
+  if (!safeGrade || !safeRoom) {
+    throw new Error('กรุณาระบุระดับชั้นและหมายเลขห้องให้ครบถ้วน');
+  }
+  const nextDisplayName = `${safeGrade}/${safeRoom}`;
+  if (nextDisplayName.length < 2 || nextDisplayName.length > BLUEPRINT_LIMITS.MAX_ROOM) {
+    throw new Error(`ชื่อห้องเรียนรวมต้องมีความยาว 2–${BLUEPRINT_LIMITS.MAX_ROOM} ตัวอักษร`);
+  }
+
+  const newId = makeClassroomDocId(safeGrade, safeRoom);
+  const sortOrder = computeClassroomSortOrder(safeGrade, safeRoom);
+  const oldDisplayName = params.existingClassroom.displayName;
+
+  try {
+    if (newId === params.existingClassroom.id) {
+      const clsRef = doc(db, 'classrooms', newId);
+      const snap = await getDoc(clsRef);
+      if (snap.exists()) {
+        await updateDoc(clsRef, {
+          gradeLevel: safeGrade,
+          roomNumber: safeRoom,
+          displayName: nextDisplayName,
+          sortOrder,
+          active: params.nextActive,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(clsRef, {
+          schoolId: SCHOOL_ID,
+          gradeLevel: safeGrade,
+          roomNumber: safeRoom,
+          displayName: nextDisplayName,
+          sortOrder,
+          active: params.nextActive,
+          ownerId: params.user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await logAuditEvent({
+        actorUser: params.user,
+        actorName: params.actorName,
+        actorRole: params.actorRole,
+        actionType: 'classroom_manage',
+        summary: `แก้ไขสถานะห้อง ${nextDisplayName} (${params.nextActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'})`,
+        targetLabel: nextDisplayName,
+      });
+
+      return {
+        updatedClassroom: {
+          ...params.existingClassroom,
+          gradeLevel: safeGrade,
+          roomNumber: safeRoom,
+          displayName: nextDisplayName,
+          sortOrder,
+          active: params.nextActive,
+        },
+        updatedStudents: 0,
+        updatedRecords: 0,
+      };
+    }
+
+    const targetRef = doc(db, 'classrooms', newId);
+    const targetSnap = await getDoc(targetRef);
+    if (targetSnap.exists()) {
+      throw new Error(`มีห้องเรียน "${nextDisplayName}" อยู่ในระบบแล้ว กรุณาใช้ชื่อระดับชั้นหรือหมายเลขห้องอื่น`);
+    }
+
+    await setDoc(targetRef, {
+      schoolId: SCHOOL_ID,
+      gradeLevel: safeGrade,
+      roomNumber: safeRoom,
+      displayName: nextDisplayName,
+      sortOrder,
+      active: params.nextActive,
+      ownerId: params.user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const renameMap = new Map<string, string>([[oldDisplayName, nextDisplayName]]);
+    const { updatedStudents, updatedRecords } = await cascadeClassroomChangesInFirestore({
+      actorUser: params.user,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      renameMap,
+    });
+
+    const oldRef = doc(db, 'classrooms', params.existingClassroom.id);
+    const oldSnap = await getDoc(oldRef);
+    if (oldSnap.exists()) {
+      await deleteDoc(oldRef);
+    }
+
+    await logAuditEvent({
+      actorUser: params.user,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      actionType: 'classroom_manage',
+      summary: `แก้ไขห้องเรียน ${oldDisplayName} เป็น ${nextDisplayName} (อัปเดตนักเรียน ${updatedStudents} คน, ข้อมูลที่เกี่ยวข้อง ${updatedRecords} รายการ)`,
+      targetLabel: nextDisplayName,
+    });
+
+    return {
+      updatedClassroom: {
+        id: newId,
+        schoolId: SCHOOL_ID,
+        gradeLevel: safeGrade,
+        roomNumber: safeRoom,
+        displayName: nextDisplayName,
+        sortOrder,
+        active: params.nextActive,
+        ownerId: params.user.uid,
+      },
+      updatedStudents,
+      updatedRecords,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('อยู่ในระบบแล้ว')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `classrooms/${newId}`);
+  }
+}
+
+export async function deleteClassroomAndCleanup(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  classroom: ClassroomEntity;
+  reassignToClassroom?: string | null;
+}): Promise<{ movedStudents: number }> {
+  const { user, actorName, actorRole, classroom, reassignToClassroom } = params;
+  const targetRoom = reassignToClassroom?.trim() || '';
+
+  try {
+    const studentsSnap = await getDocs(
+      query(collection(db, 'students'), where('schoolId', '==', SCHOOL_ID))
+    );
+    const roomStudents = studentsSnap.docs.filter(
+      (d) => String(d.data().classroom || '') === classroom.displayName
+    );
+
+    if (roomStudents.length > 0 && (!targetRoom || targetRoom === classroom.displayName)) {
+      throw new Error(
+        `ห้อง ${classroom.displayName} มีนักเรียน ${roomStudents.length} คน กรุณาเลือกห้องปลายทางสำหรับย้ายนักเรียนก่อนลบ`
+      );
+    }
+
+    let movedStudents = 0;
+    const renameMap = new Map<string, string>();
+    if (roomStudents.length > 0 && targetRoom) {
+      const parsedTarget = parseClassroomName(targetRoom);
+      await upsertClassroom({
+        user,
+        gradeLevel: parsedTarget.gradeLevel,
+        roomNumber: parsedTarget.roomNumber,
+        active: true,
+      });
+      renameMap.set(classroom.displayName, targetRoom);
+    }
+
+    const res = await cascadeClassroomChangesInFirestore({
+      actorUser: user,
+      actorName,
+      actorRole,
+      renameMap,
+      removeRooms: new Set([classroom.displayName]),
+      rosterOnlyTransfer: true,
+    });
+    movedStudents = res.updatedStudents;
+
+    const clsRef = doc(db, 'classrooms', classroom.id);
+    const clsSnap = await getDoc(clsRef);
+    if (clsSnap.exists()) {
+      await deleteDoc(clsRef);
+    }
+
+    await logAuditEvent({
+      actorUser: user,
+      actorName,
+      actorRole,
+      actionType: 'classroom_manage',
+      summary:
+        movedStudents > 0
+          ? `ลบห้องเรียน ${classroom.displayName} และย้ายนักเรียน ${movedStudents} คนไปห้อง ${targetRoom}`
+          : `ลบห้องเรียน ${classroom.displayName}`,
+      targetLabel: classroom.displayName,
+    });
+
+    return { movedStudents };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('กรุณาเลือกห้องปลายทาง')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.DELETE, `classrooms/${classroom.id}`);
+  }
+}
+
+export async function renameGradeLevelAndCascade(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  oldGradeLevel: string;
+  newGradeLevel: string;
+  classroomsInGrade: ClassroomEntity[];
+}): Promise<{ renamedRoomsCount: number; updatedStudents: number; updatedRecords: number }> {
+  const oldGrade = params.oldGradeLevel.trim();
+  const safeNewGrade = clampStr(params.newGradeLevel, BLUEPRINT_LIMITS.MAX_GRADE_LEVEL);
+  if (!safeNewGrade) {
+    throw new Error('กรุณาระบุชื่อระดับชั้นใหม่');
+  }
+  if (safeNewGrade === oldGrade) {
+    throw new Error('ชื่อระดับชั้นใหม่เหมือนกับชื่อเดิม');
+  }
+  if (params.classroomsInGrade.length === 0) {
+    throw new Error('ไม่พบห้องเรียนในระดับชั้นที่ต้องการแก้ไข');
+  }
+
+  const targets: Array<{
+    oldCls: ClassroomEntity;
+    newId: string;
+    newDisplayName: string;
+    sortOrder: number;
+  }> = [];
+
+  for (const oldCls of params.classroomsInGrade) {
+    const newDisplayName = `${safeNewGrade}/${oldCls.roomNumber}`;
+    if (newDisplayName.length < 2 || newDisplayName.length > BLUEPRINT_LIMITS.MAX_ROOM) {
+      throw new Error(`ชื่อห้องเรียน "${newDisplayName}" ยาวเกิน ${BLUEPRINT_LIMITS.MAX_ROOM} ตัวอักษร`);
+    }
+    const newId = makeClassroomDocId(safeNewGrade, oldCls.roomNumber);
+    targets.push({
+      oldCls,
+      newId,
+      newDisplayName,
+      sortOrder: computeClassroomSortOrder(safeNewGrade, oldCls.roomNumber),
+    });
+  }
+
+  try {
+    // Verify no collision with existing classrooms in target grade
+    for (const t of targets) {
+      const targetSnap = await getDoc(doc(db, 'classrooms', t.newId));
+      if (targetSnap.exists()) {
+        throw new Error(
+          `ไม่สามารถเปลี่ยนชื่อเป็นระดับชั้น "${safeNewGrade}" ได้ เนื่องจากมีห้อง "${t.newDisplayName}" อยู่ในระบบแล้ว`
+        );
+      }
+    }
+
+    // Create new classroom docs
+    const createOps = targets.map(
+      (t) => (batch: ReturnType<typeof writeBatch>) =>
+        batch.set(doc(db, 'classrooms', t.newId), {
+          schoolId: SCHOOL_ID,
+          gradeLevel: safeNewGrade,
+          roomNumber: t.oldCls.roomNumber,
+          displayName: t.newDisplayName,
+          sortOrder: t.sortOrder,
+          active: t.oldCls.active,
+          ownerId: params.user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+    );
+    await commitBatchOps(createOps);
+
+    // Cascade all classroom names
+    const renameMap = new Map<string, string>();
+    for (const t of targets) {
+      renameMap.set(t.oldCls.displayName, t.newDisplayName);
+    }
+    const { updatedStudents, updatedRecords } = await cascadeClassroomChangesInFirestore({
+      actorUser: params.user,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      renameMap,
+    });
+
+    // Delete old classroom docs
+    const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const t of targets) {
+      const oldSnap = await getDoc(doc(db, 'classrooms', t.oldCls.id));
+      if (oldSnap.exists()) {
+        deleteOps.push((b) => b.delete(doc(db, 'classrooms', t.oldCls.id)));
+      }
+    }
+    await commitBatchOps(deleteOps);
+
+    await logAuditEvent({
+      actorUser: params.user,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      actionType: 'classroom_manage',
+      summary: `เปลี่ยนชื่อระดับชั้น "${oldGrade}" เป็น "${safeNewGrade}" (${targets.length} ห้อง, นักเรียน ${updatedStudents} คน, ข้อมูลเชื่อมโยง ${updatedRecords} รายการ)`,
+      targetLabel: `${oldGrade} → ${safeNewGrade}`,
+    });
+
+    return {
+      renamedRoomsCount: targets.length,
+      updatedStudents,
+      updatedRecords,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('ไม่สามารถเปลี่ยนชื่อ')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, 'classrooms');
+  }
+}
+
+export async function deleteGradeLevelAndClassrooms(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  gradeLevel: string;
+  classroomsInGrade: ClassroomEntity[];
+  reassignToClassroom?: string | null;
+}): Promise<{ deletedRoomsCount: number; movedStudents: number }> {
+  const { user, actorName, actorRole, gradeLevel, classroomsInGrade, reassignToClassroom } = params;
+  const targetRoom = reassignToClassroom?.trim() || '';
+  const roomNamesSet = new Set(classroomsInGrade.map((c) => c.displayName));
+
+  try {
+    const studentsSnap = await getDocs(
+      query(collection(db, 'students'), where('schoolId', '==', SCHOOL_ID))
+    );
+    const affectedStudents = studentsSnap.docs.filter((d) =>
+      roomNamesSet.has(String(d.data().classroom || ''))
+    );
+
+    if (affectedStudents.length > 0 && (!targetRoom || roomNamesSet.has(targetRoom))) {
+      throw new Error(
+        `ระดับชั้น ${gradeLevel} มีนักเรียนอยู่ ${affectedStudents.length} คน กรุณาเลือกห้องปลายทางนอกระดับชั้นนี้สำหรับย้ายนักเรียนก่อนลบ`
+      );
+    }
+
+    const renameMap = new Map<string, string>();
+    if (affectedStudents.length > 0 && targetRoom) {
+      const parsedTarget = parseClassroomName(targetRoom);
+      await upsertClassroom({
+        user,
+        gradeLevel: parsedTarget.gradeLevel,
+        roomNumber: parsedTarget.roomNumber,
+        active: true,
+      });
+      for (const rm of roomNamesSet) {
+        renameMap.set(rm, targetRoom);
+      }
+    }
+
+    const res = await cascadeClassroomChangesInFirestore({
+      actorUser: user,
+      actorName,
+      actorRole,
+      renameMap,
+      removeRooms: roomNamesSet,
+      rosterOnlyTransfer: true,
+    });
+
+    const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const cls of classroomsInGrade) {
+      const oldSnap = await getDoc(doc(db, 'classrooms', cls.id));
+      if (oldSnap.exists()) {
+        deleteOps.push((b) => b.delete(doc(db, 'classrooms', cls.id)));
+      }
+    }
+    await commitBatchOps(deleteOps);
+
+    await logAuditEvent({
+      actorUser: user,
+      actorName,
+      actorRole,
+      actionType: 'classroom_manage',
+      summary:
+        res.updatedStudents > 0
+          ? `ลบระดับชั้น ${gradeLevel} (${classroomsInGrade.length} ห้อง) และย้ายนักเรียน ${res.updatedStudents} คนไปห้อง ${targetRoom}`
+          : `ลบระดับชั้น ${gradeLevel} (${classroomsInGrade.length} ห้อง)`,
+      targetLabel: gradeLevel,
+    });
+
+    return {
+      deletedRoomsCount: classroomsInGrade.length,
+      movedStudents: res.updatedStudents,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('กรุณาเลือกห้องปลายทาง')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.DELETE, 'classrooms');
   }
 }
 
@@ -2033,6 +2534,7 @@ export async function createUsernamePasswordUser(params: {
     assignedRooms: cleanRooms,
     assignedSubjects: cleanSubjects,
     active: true,
+    sessionEpoch: 1,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -2363,14 +2865,14 @@ export function getSeedRosterIds(): Set<string> {
 export async function clearSeedSampleData(params: {
   students: Student[];
   records: AttendanceRecord[];
-  notifications: ParentNotification[];
+  notifications?: ParentNotification[];
   adminUser?: User;
   adminName?: string;
 }): Promise<{ removedStudents: number; removedRecords: number; removedNotifications: number }> {
   const seedIds = getSeedRosterIds();
   const sampleStudents = params.students.filter((s) => seedIds.has(s.id));
   const sampleRecords = params.records.filter((r) => seedIds.has(r.studentId));
-  const sampleNotifs = params.notifications.filter((n) => seedIds.has(n.studentId));
+  const sampleNotifs = (params.notifications || []).filter((n) => seedIds.has(n.studentId));
 
   try {
     // Delete private contacts and students in batches (max 200 ops per batch)
@@ -2621,6 +3123,8 @@ export async function saveSchoolSettings(params: {
       schoolId: SCHOOL_ID,
       currentSemesterCode: sem,
       executiveLineGroupTitle: title,
+      behaviorBaseScore: params.existing?.behaviorBaseScore,
+      archivedSemesters: params.existing?.archivedSemesters || [],
       updatedByUid: params.adminUser.uid,
       updatedByName: safeName,
     };
@@ -2651,8 +3155,19 @@ export async function promoteStudentsToNextGrade(params: {
   existingClassrooms: ClassroomEntity[];
   targetSemesterCode: string;
   graduatingGrades: string[];
+  archiveCurrentSemester?: boolean;
+  existingSettings?: SchoolSettings | null;
 }): Promise<{ promotedCount: number; graduatedCount: number; createdClassroomsCount: number }> {
-  const { adminUser, adminName, students, existingClassrooms, targetSemesterCode, graduatingGrades } = params;
+  const {
+    adminUser,
+    adminName,
+    students,
+    existingClassrooms,
+    targetSemesterCode,
+    graduatingGrades,
+    archiveCurrentSemester = true,
+    existingSettings = null,
+  } = params;
   if (!BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(targetSemesterCode)) {
     throw new Error('รูปแบบภาคเรียนใหม่ไม่ถูกต้อง (เช่น 2570-1)');
   }
@@ -2732,14 +3247,26 @@ export async function promoteStudentsToNextGrade(params: {
       await batch.commit();
     }
 
-    // Update school settings semester code
+    // Update school settings semester code & optionally archive closed semester
     const settingsRef = doc(db, 'schoolSettings', SCHOOL_ID);
     const settingsSnap = await getDoc(settingsRef);
+    const currentSem = existingSettings?.currentSemesterCode || (settingsSnap.exists() ? String(settingsSnap.data().currentSemesterCode || CURRENT_SEMESTER_CODE) : CURRENT_SEMESTER_CODE);
+    const prevArchived = Array.isArray(existingSettings?.archivedSemesters)
+      ? existingSettings.archivedSemesters
+      : settingsSnap.exists() && Array.isArray(settingsSnap.data().archivedSemesters)
+        ? (settingsSnap.data().archivedSemesters as string[])
+        : [];
+    const nextArchivedSet = new Set(prevArchived.filter((s) => BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(s)));
+    if (archiveCurrentSemester && currentSem !== targetSemesterCode && BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(currentSem)) {
+      nextArchivedSet.add(currentSem);
+    }
+    nextArchivedSet.delete(targetSemesterCode);
+    const nextArchived = Array.from(nextArchivedSet).slice(0, 24);
+
     if (settingsSnap.exists()) {
       await updateDoc(settingsRef, {
         currentSemesterCode: targetSemesterCode,
-        executiveTelegramChatId: deleteField(),
-        executiveTelegramTitle: deleteField(),
+        archivedSemesters: nextArchived,
         updatedByUid: adminUser.uid,
         updatedByName: clampStr(adminName || 'ผู้ดูแลระบบ', BLUEPRINT_LIMITS.MAX_NAME),
         updatedAt: serverTimestamp(),
@@ -2748,6 +3275,7 @@ export async function promoteStudentsToNextGrade(params: {
       await setDoc(settingsRef, {
         schoolId: SCHOOL_ID,
         currentSemesterCode: targetSemesterCode,
+        archivedSemesters: nextArchived,
         executiveLineGroupTitle: 'กลุ่มผู้บริหาร/กิจการนักเรียน',
         updatedByUid: adminUser.uid,
         updatedByName: clampStr(adminName || 'ผู้ดูแลระบบ', BLUEPRINT_LIMITS.MAX_NAME),
@@ -2761,7 +3289,7 @@ export async function promoteStudentsToNextGrade(params: {
       actorName: adminName,
       actorRole: 'admin',
       actionType: 'classroom_promote',
-      summary: `เลื่อนชั้นเรียนอัตโนมัติเข้าสู่ภาคเรียน ${targetSemesterCode}: เลื่อนชั้น ${promotedCount} คน, จบการศึกษา ${graduatedCount} คน, สร้างห้องใหม่ ${createEntries.length} ห้อง`,
+      summary: `เลื่อนชั้นเรียนอัตโนมัติเข้าสู่ภาคเรียน ${targetSemesterCode}: เลื่อนชั้น ${promotedCount} คน, จบการศึกษา ${graduatedCount} คน, สร้างห้องใหม่ ${createEntries.length} ห้อง${archiveCurrentSemester && currentSem !== targetSemesterCode ? ` · ปิดล็อกภาคเรียน ${currentSem}` : ''}`,
       targetLabel: targetSemesterCode,
     });
 
@@ -3313,4 +3841,327 @@ export async function saveBehaviorBaseScoreSetting(params: {
     handleFirestoreError(error, OperationType.WRITE, `schoolSettings/${SCHOOL_ID}`);
   }
 }
+
+export async function reauthenticateCurrentUser(password: string): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.email) {
+    throw new Error('กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+  }
+  if (!password) {
+    throw new Error('กรุณากรอกรหัสผ่านเพื่อยืนยันตัวตน');
+  }
+  try {
+    const credential = EmailAuthProvider.credential(currentUser.email, password);
+    await reauthenticateWithCredential(currentUser, credential);
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/invalid-login-credentials'
+    ) {
+      throw new Error('รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('ลองผิดเกินจำนวนครั้งที่กำหนด กรุณารอสักครู่แล้วลองใหม่');
+    }
+    throw new Error('ไม่สามารถยืนยันรหัสผ่านได้ กรุณาลองใหม่');
+  }
+}
+
+export async function toggleSemesterArchive(params: {
+  adminUser: User;
+  adminName: string;
+  semesterCode: string;
+  archive: boolean;
+  existing?: SchoolSettings | null;
+}): Promise<string[]> {
+  const { adminUser, adminName, semesterCode, archive, existing } = params;
+  const cleanSem = clampStr(semesterCode, 16);
+  if (!BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(cleanSem)) {
+    throw new Error('รูปแบบรหัสภาคเรียนไม่ถูกต้อง (ตัวอย่าง: 2569-1)');
+  }
+  const safeName = clampStr(adminName || 'ผู้ดูแลระบบ', BLUEPRINT_LIMITS.MAX_NAME);
+  const ref = doc(db, 'schoolSettings', SCHOOL_ID);
+
+  try {
+    const snap = await getDoc(ref);
+    const currentArchived = existing?.archivedSemesters
+      ? existing.archivedSemesters
+      : snap.exists() && Array.isArray(snap.data().archivedSemesters)
+        ? (snap.data().archivedSemesters as string[])
+        : [];
+    const nextSet = new Set(currentArchived.filter((s) => BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(s)));
+    if (archive) {
+      nextSet.add(cleanSem);
+    } else {
+      nextSet.delete(cleanSem);
+    }
+    const nextList = Array.from(nextSet).sort().slice(0, 24);
+
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        archivedSemesters: nextList,
+        updatedByUid: adminUser.uid,
+        updatedByName: safeName,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        schoolId: SCHOOL_ID,
+        currentSemesterCode: CURRENT_SEMESTER_CODE,
+        archivedSemesters: nextList,
+        executiveLineGroupTitle: 'กลุ่มผู้บริหาร/กิจการนักเรียน',
+        updatedByUid: adminUser.uid,
+        updatedByName: safeName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await logAuditEvent({
+      actorUser: adminUser,
+      actorName: safeName,
+      actorRole: 'admin',
+      actionType: 'semester_archive',
+      summary: archive
+        ? `ปิดภาคเรียนและล็อกข้อมูลถาวร (Read-Only): ภาคเรียน ${cleanSem}`
+        : `ปลดล็อกสิทธิ์แก้ไขภาคเรียน: ภาคเรียน ${cleanSem}`,
+      targetLabel: cleanSem,
+    });
+
+    return nextList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `schoolSettings/${SCHOOL_ID}`);
+  }
+}
+
+export async function revokeUserSessions(params: {
+  actorUser: User;
+  actorName: string;
+  actorRole: UserRole;
+  targetUser: UserProfile;
+}): Promise<number> {
+  const { actorUser, actorName, actorRole, targetUser } = params;
+  const userRef = doc(db, 'users', targetUser.uid);
+
+  try {
+    const snap = await getDoc(userRef);
+    const currentEpoch =
+      snap.exists() && typeof snap.data().sessionEpoch === 'number' && snap.data().sessionEpoch >= 1
+        ? Number(snap.data().sessionEpoch)
+        : targetUser.sessionEpoch || 1;
+    const nextEpoch = Math.min(1000000, currentEpoch + 1);
+
+    await updateDoc(userRef, {
+      sessionEpoch: nextEpoch,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (typeof window !== 'undefined' && actorUser.uid === targetUser.uid) {
+      try {
+        window.localStorage.setItem(`dk_session_epoch_${targetUser.uid}`, String(nextEpoch));
+      } catch {
+        // Ignore storage error
+      }
+    }
+
+    await logAuditEvent({
+      actorUser,
+      actorName,
+      actorRole,
+      actionType: 'security_session',
+      summary:
+        actorUser.uid === targetUser.uid
+          ? `สั่งออกจากระบบทุกอุปกรณ์อื่นของบัญชี @${targetUser.username} (Epoch #${nextEpoch})`
+          : `ผู้ดูแลระบบสั่งรีเซ็ตเซสชันบังคับออกจากระบบทุกเครื่องของ @${targetUser.username} (Epoch #${nextEpoch})`,
+      targetLabel: `@${targetUser.username}`,
+    });
+
+    return nextEpoch;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+}
+
+export async function savePdpaConsent(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  student: Student;
+  consentStatus: PdpaConsentStatus;
+  allowAttendanceAlert: boolean;
+  allowPhotoVerify: boolean;
+  allowAcademicAnalytics: boolean;
+  parentSignerName: string;
+  consentMethod: PdpaConsentMethod;
+  consentDateKey: string;
+  note: string;
+  existing?: PdpaConsentRecord | null;
+}): Promise<void> {
+  const {
+    user,
+    actorName,
+    actorRole,
+    student,
+    consentStatus,
+    allowAttendanceAlert,
+    allowPhotoVerify,
+    allowAcademicAnalytics,
+    parentSignerName,
+    consentMethod,
+    consentDateKey,
+    note,
+  } = params;
+
+  const safeRecorderName = clampStr(actorName || 'ครูผู้ดูแล', BLUEPRINT_LIMITS.MAX_NAME);
+  const safeSigner = clampStr(parentSignerName || student.parentName || '-', BLUEPRINT_LIMITS.MAX_NAME);
+  const safeNote = clampStr(note || '', BLUEPRINT_LIMITS.MAX_NOTE);
+  const safeDateKey = clampStr(consentDateKey || getTodayDateKey(), 16);
+  const consentRef = doc(db, 'pdpaConsents', student.id);
+
+  try {
+    const snap = await getDoc(consentRef);
+    const mutableFields = {
+      studentCode: clampStr(student.studentCode, BLUEPRINT_LIMITS.MAX_CODE),
+      studentName: clampStr(student.fullName, BLUEPRINT_LIMITS.MAX_NAME),
+      classroom: clampStr(student.classroom, BLUEPRINT_LIMITS.MAX_ROOM),
+      consentStatus,
+      allowAttendanceAlert: consentStatus === 'declined' ? false : allowAttendanceAlert,
+      allowPhotoVerify: consentStatus === 'declined' ? false : allowPhotoVerify,
+      allowAcademicAnalytics: consentStatus === 'declined' ? false : allowAcademicAnalytics,
+      parentSignerName: safeSigner,
+      consentMethod,
+      consentDateKey: safeDateKey,
+      note: safeNote,
+      recordedByUid: user.uid,
+      recordedByName: safeRecorderName,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (snap.exists()) {
+      await updateDoc(consentRef, mutableFields);
+    } else {
+      await setDoc(consentRef, {
+        schoolId: SCHOOL_ID,
+        studentId: student.id,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    const statusLabel =
+      consentStatus === 'consented'
+        ? 'ยินยอม'
+        : consentStatus === 'declined'
+          ? 'ไม่ยินยอม'
+          : 'รอดำเนินการ';
+
+    await logAuditEvent({
+      actorUser: user,
+      actorName: safeRecorderName,
+      actorRole,
+      actionType: 'pdpa_consent',
+      summary: `อัปเดตความยินยอม PDPA ของ ${student.fullName} (${student.classroom}): ${statusLabel} · ผู้ลงนาม ${safeSigner}`,
+      targetLabel: student.studentCode,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `pdpaConsents/${student.id}`);
+  }
+}
+
+export async function bulkSaveRoomPdpaConsent(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  students: Student[];
+  classroomLabel: string;
+  consentStatus: PdpaConsentStatus;
+  allowAttendanceAlert: boolean;
+  allowPhotoVerify: boolean;
+  allowAcademicAnalytics: boolean;
+  consentMethod: PdpaConsentMethod;
+  consentDateKey: string;
+}): Promise<number> {
+  const {
+    user,
+    actorName,
+    actorRole,
+    students,
+    classroomLabel,
+    consentStatus,
+    allowAttendanceAlert,
+    allowPhotoVerify,
+    allowAcademicAnalytics,
+    consentMethod,
+    consentDateKey,
+  } = params;
+
+  if (students.length === 0) return 0;
+  const safeRecorderName = clampStr(actorName || 'ครูผู้ดูแล', BLUEPRINT_LIMITS.MAX_NAME);
+  const safeDateKey = clampStr(consentDateKey || getTodayDateKey(), 16);
+
+  try {
+    for (let i = 0; i < students.length; i += 80) {
+      const chunk = students.slice(i, i + 80);
+      const existsFlags = await Promise.all(
+        chunk.map(async (s) => {
+          const snap = await getDoc(doc(db, 'pdpaConsents', s.id));
+          return snap.exists();
+        })
+      );
+
+      const batch = writeBatch(db);
+      chunk.forEach((stu, idx) => {
+        const ref = doc(db, 'pdpaConsents', stu.id);
+        const mutableFields = {
+          studentCode: clampStr(stu.studentCode, BLUEPRINT_LIMITS.MAX_CODE),
+          studentName: clampStr(stu.fullName, BLUEPRINT_LIMITS.MAX_NAME),
+          classroom: clampStr(stu.classroom, BLUEPRINT_LIMITS.MAX_ROOM),
+          consentStatus,
+          allowAttendanceAlert: consentStatus === 'declined' ? false : allowAttendanceAlert,
+          allowPhotoVerify: consentStatus === 'declined' ? false : allowPhotoVerify,
+          allowAcademicAnalytics: consentStatus === 'declined' ? false : allowAcademicAnalytics,
+          parentSignerName: clampStr(stu.parentName || '-', BLUEPRINT_LIMITS.MAX_NAME),
+          consentMethod,
+          consentDateKey: safeDateKey,
+          note: '',
+          recordedByUid: user.uid,
+          recordedByName: safeRecorderName,
+          updatedAt: serverTimestamp(),
+        };
+        if (existsFlags[idx]) {
+          batch.update(ref, mutableFields);
+        } else {
+          batch.set(ref, {
+            schoolId: SCHOOL_ID,
+            studentId: stu.id,
+            ...mutableFields,
+            createdAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+    }
+
+    await logAuditEvent({
+      actorUser: user,
+      actorName: safeRecorderName,
+      actorRole,
+      actionType: 'pdpa_consent',
+      summary: `บันทึกความยินยอม PDPA แบบกลุ่มห้อง ${classroomLabel} (${students.length} คน) เป็น "${
+        consentStatus === 'consented' ? 'ยินยอม' : consentStatus === 'declined' ? 'ไม่ยินยอม' : 'รอดำเนินการ'
+      }"`,
+      targetLabel: clampStr(classroomLabel, 120),
+    });
+
+    return students.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'pdpaConsents/bulk');
+  }
+}
+
 

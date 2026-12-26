@@ -1,18 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   Award,
   Check,
+  ChevronRight,
   Download,
   Edit3,
   History,
   ListChecks,
+  Lock,
   MinusCircle,
   Plus,
   PlusCircle,
   Power,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -29,6 +33,7 @@ import {
   CURRENT_SEMESTER_CODE,
   DEFAULT_BEHAVIOR_BASE_SCORE,
   getBehaviorConductLevel,
+  PdpaConsentRecord,
   Student,
   StudentBehaviorSummary,
   UserProfile,
@@ -36,6 +41,7 @@ import {
 import { sortStudentsByClassAndNumber } from '../utils/classrooms';
 import { formatThaiShortDate, getTodayDateKey } from '../utils/thaiDates';
 import { BehaviorBalanceGraphic } from './MobileGraphics';
+import { BehaviorQuickPickerModal } from './BehaviorQuickPickerModal';
 import { sanitizeSpreadsheetRows } from '../utils/sanitize';
 
 interface BehaviorManageViewProps {
@@ -48,6 +54,8 @@ interface BehaviorManageViewProps {
   semesterCode: string;
   baseScore?: number;
   loading?: boolean;
+  isSemesterLocked?: boolean;
+  pdpaConsentsByStudent?: Record<string, PdpaConsentRecord>;
   onSelectStudent: (student: Student) => void;
   onRecordBehaviors: (params: {
     dateKey: string;
@@ -73,6 +81,7 @@ interface BehaviorManageViewProps {
   onDeleteIndicator: (indicator: BehaviorIndicator) => Promise<void>;
   onSeedDefaultIndicators: () => Promise<number>;
   onSaveBaseScore?: (baseScore: number) => Promise<void>;
+  onBehaviorTapEffect?: (type: BehaviorIndicatorType, label?: string) => void;
 }
 
 type BehaviorSubTab = 'scores' | 'logs' | 'indicators';
@@ -95,6 +104,8 @@ export function BehaviorManageView({
   semesterCode,
   baseScore = DEFAULT_BEHAVIOR_BASE_SCORE,
   loading = false,
+  isSemesterLocked = false,
+  pdpaConsentsByStudent,
   onSelectStudent,
   onRecordBehaviors,
   onDeleteRecord,
@@ -103,16 +114,20 @@ export function BehaviorManageView({
   onDeleteIndicator,
   onSeedDefaultIndicators,
   onSaveBaseScore,
+  onBehaviorTapEffect,
 }: BehaviorManageViewProps) {
+  const prefersReducedMotion = useReducedMotion();
   const isAdmin = currentUserProfile.role === 'admin';
+  const readOnlyArchive = Boolean(isSemesterLocked && !isAdmin);
   const canManageIndicators =
-    currentUserProfile.role === 'admin' || currentUserProfile.role === 'student_affairs';
-  const canRecordBehavior = currentUserProfile.role !== 'executive';
+    (currentUserProfile.role === 'admin' || currentUserProfile.role === 'student_affairs') &&
+    !readOnlyArchive;
+  const canRecordBehavior = currentUserProfile.role !== 'executive' && !readOnlyArchive;
 
   const [subTab, setSubTab] = useState<BehaviorSubTab>('scores');
   const [searchTerm, setSearchTerm] = useState('');
   const [roomFilter, setRoomFilter] = useState<string>('ALL');
-  const [tierFilter, setTierFilter] = useState<'ALL' | BehaviorConductTier>('ALL');
+  const [tierFilter, setTierFilter] = useState<'ALL' | 'risk' | BehaviorConductTier>('ALL');
   const [semesterFilter, setSemesterFilter] = useState<string>(semesterCode || CURRENT_SEMESTER_CODE);
   const [logTypeFilter, setLogTypeFilter] = useState<'ALL' | BehaviorIndicatorType>('ALL');
   const [indicatorTypeFilter, setIndicatorTypeFilter] = useState<'ALL' | BehaviorIndicatorType>('ALL');
@@ -121,6 +136,38 @@ export function BehaviorManageView({
   const [confirmDeleteRecordId, setConfirmDeleteRecordId] = useState<string | null>(null);
   const [confirmDeleteIndicatorId, setConfirmDeleteIndicatorId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pickerStudentId, setPickerStudentId] = useState<string | null>(null);
+  const [recentPop, setRecentPop] = useState<{
+    studentId: string;
+    type: BehaviorIndicatorType;
+    signedLabel: string;
+    key: number;
+  } | null>(null);
+  const popTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (popTimerRef.current !== null) {
+        window.clearTimeout(popTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerPopEffect = (
+    studentId: string,
+    type: BehaviorIndicatorType,
+    signedLabel: string
+  ) => {
+    if (popTimerRef.current !== null) {
+      window.clearTimeout(popTimerRef.current);
+    }
+    const popKey = Date.now();
+    setRecentPop({ studentId, type, signedLabel, key: popKey });
+    popTimerRef.current = window.setTimeout(() => {
+      popTimerRef.current = null;
+      setRecentPop((prev) => (prev?.key === popKey ? null : prev));
+    }, 1350);
+  };
 
   // Quick Record Modal State
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -231,7 +278,11 @@ export function BehaviorManageView({
     const q = searchTerm.trim().toLowerCase();
     return studentSummaries.filter((item) => {
       if (roomFilter !== 'ALL' && item.student.classroom !== roomFilter) return false;
-      if (tierFilter !== 'ALL' && item.conduct.tier !== tierFilter) return false;
+      if (tierFilter === 'risk') {
+        if (item.netScore >= 80) return false;
+      } else if (tierFilter !== 'ALL' && item.conduct.tier !== tierFilter) {
+        return false;
+      }
       if (q) {
         const hit =
           item.student.fullName.toLowerCase().includes(q) ||
@@ -250,23 +301,53 @@ export function BehaviorManageView({
         : studentSummaries.filter((s) => s.student.classroom === roomFilter);
     const total = scope.length;
     if (total === 0) {
-      return { total: 0, avgScore: baseScore, excellentCount: 0, riskCount: 0 };
+      return {
+        total: 0,
+        avgScore: baseScore,
+        excellentCount: 0,
+        normalCount: 0,
+        watchCount: 0,
+        criticalCount: 0,
+        riskCount: 0,
+        meritEvents: 0,
+        demeritEvents: 0,
+      };
     }
     let sum = 0;
     let excellentCount = 0;
+    let normalCount = 0;
+    let watchCount = 0;
+    let criticalCount = 0;
     let riskCount = 0;
+    let meritEvents = 0;
+    let demeritEvents = 0;
     for (const s of scope) {
       sum += s.netScore;
-      if (s.netScore >= 100) excellentCount += 1;
+      meritEvents += s.meritCount;
+      demeritEvents += s.demeritCount;
+      if (s.conduct.tier === 'excellent') excellentCount += 1;
+      else if (s.conduct.tier === 'normal') normalCount += 1;
+      else if (s.conduct.tier === 'watch') watchCount += 1;
+      else criticalCount += 1;
       if (s.netScore < 80) riskCount += 1;
     }
     return {
       total,
       avgScore: Math.round((sum / total) * 10) / 10,
       excellentCount,
+      normalCount,
+      watchCount,
+      criticalCount,
       riskCount,
+      meritEvents,
+      demeritEvents,
     };
   }, [studentSummaries, roomFilter, baseScore]);
+
+  const pickerSummary = useMemo(
+    () => studentSummaries.find((s) => s.student.id === pickerStudentId) || null,
+    [studentSummaries, pickerStudentId]
+  );
 
   const filteredLogs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -334,6 +415,7 @@ export function BehaviorManageView({
     presetType?: BehaviorIndicatorType;
     presetStudent?: Student;
   }) => {
+    if (readOnlyArchive) return;
     const type = opts?.presetType || 'merit';
     const candidates = activeIndicators.filter((i) => i.type === type);
     const firstInd = candidates[0];
@@ -383,6 +465,7 @@ export function BehaviorManageView({
 
   const handleSubmitBehaviorRecord = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnlyArchive) return;
     if (!selectedIndicatorObj) {
       setFeedback({ type: 'error', text: 'ยังไม่มีตัวชี้วัดที่เปิดใช้งานในหมวดนี้ กรุณาสร้างตัวชี้วัดก่อนบันทึก' });
       return;
@@ -406,6 +489,9 @@ export function BehaviorManageView({
         note: recordNote,
       });
       const signed = selectedIndicatorObj.type === 'merit' ? `+${parsedMagnitude}` : `-${parsedMagnitude}`;
+      if (targetStudents.length === 1) {
+        triggerPopEffect(targetStudents[0].id, selectedIndicatorObj.type, signed);
+      }
       setFeedback({
         type: 'success',
         text: `บันทึกพฤติกรรม "${selectedIndicatorObj.title}" (${signed} คะแนน) ให้นักเรียน ${count} คนเรียบร้อยแล้ว`,
@@ -416,6 +502,44 @@ export function BehaviorManageView({
         type: 'error',
         text: err instanceof Error ? err.message : 'ไม่สามารถบันทึกพฤติกรรมได้',
       });
+    } finally {
+      setSavingRecord(false);
+    }
+  };
+
+  const handleQuickPickerSave = async (params: {
+    indicator: BehaviorIndicator;
+    customPointsMagnitude: number;
+    dateKey: string;
+    note: string;
+  }) => {
+    if (!pickerSummary || readOnlyArchive) return;
+    setSavingRecord(true);
+    setFeedback(null);
+    try {
+      await onRecordBehaviors({
+        dateKey: params.dateKey,
+        semesterCode: semesterCode || CURRENT_SEMESTER_CODE,
+        students: [pickerSummary.student],
+        indicator: params.indicator,
+        customPointsMagnitude: params.customPointsMagnitude,
+        note: params.note,
+      });
+      const signed =
+        params.indicator.type === 'merit'
+          ? `+${params.customPointsMagnitude}`
+          : `-${params.customPointsMagnitude}`;
+      triggerPopEffect(pickerSummary.student.id, params.indicator.type, signed);
+      setFeedback({
+        type: 'success',
+        text: `บันทึก "${params.indicator.title}" (${signed} คะแนน) ให้ ${pickerSummary.student.fullName} เรียบร้อยแล้ว`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'ไม่สามารถบันทึกพฤติกรรมได้',
+      });
+      throw err;
     } finally {
       setSavingRecord(false);
     }
@@ -598,6 +722,7 @@ export function BehaviorManageView({
   };
 
   const canDeleteRecord = (rec: BehaviorRecord) => {
+    if (readOnlyArchive) return false;
     if (isAdmin || currentUserProfile.role === 'student_affairs') return true;
     if (currentUserProfile.role === 'advisor') {
       return (
@@ -613,137 +738,233 @@ export function BehaviorManageView({
       <BehaviorBalanceGraphic
         activeIndicatorsCount={activeIndicators.length}
         baseScore={baseScore}
+        avgScore={kpiStats.avgScore}
+        totalStudents={kpiStats.total}
+        excellentCount={kpiStats.excellentCount}
+        normalCount={kpiStats.normalCount}
+        watchCount={kpiStats.watchCount}
+        criticalCount={kpiStats.criticalCount}
+        meritEvents={kpiStats.meritEvents}
+        demeritEvents={kpiStats.demeritEvents}
       />
 
       {/* Top Header & Sub-navigation */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-lg font-bold text-slate-900">
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
+        <div className="space-y-0.5 sm:space-y-1">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900">
             ระบบพฤติกรรมนักเรียนและตัวชี้วัดความประพฤติ
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            คะแนนตั้งต้น <span className="font-mono tabular-nums font-semibold text-slate-700">{baseScore}</span> คะแนน · ภาคเรียน {semesterCode} · ตัวชี้วัดที่เปิดใช้ {activeIndicators.length} รายการ
+            <span className="xl:hidden">แตะชื่อนักเรียนเพื่อเพิ่ม/หักคะแนนอย่างรวดเร็ว</span>
+            <span className="hidden xl:inline">
+              คะแนนตั้งต้น <span className="font-mono tabular-nums font-semibold text-slate-700">{baseScore}</span> คะแนน · ภาคเรียน {semesterCode} · ตัวชี้วัดที่เปิดใช้ {activeIndicators.length} รายการ
+            </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
-            <button
+        <div className="relative z-10 flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+            <motion.button
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
               type="button"
               onClick={() => setSubTab('scores')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 subTab === 'scores'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <UserCheck className="w-4 h-4" />
-              คะแนนรายบุคคล
-            </button>
-            <button
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">คะแนน</span>
+              <span className="hidden sm:inline">คะแนนรายบุคคล</span>
+            </motion.button>
+            <motion.button
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
               type="button"
               onClick={() => setSubTab('logs')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 subTab === 'logs'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <History className="w-4 h-4" />
-              ประวัติบันทึก ({scopedRecords.length})
-            </button>
-            <button
+              <History className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">ประวัติ ({scopedRecords.length})</span>
+              <span className="hidden sm:inline">ประวัติบันทึก ({scopedRecords.length})</span>
+            </motion.button>
+            <motion.button
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
               type="button"
               onClick={() => setSubTab('indicators')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 subTab === 'indicators'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <ListChecks className="w-4 h-4" />
-              ตัวชี้วัดพฤติกรรม ({indicators.length})
-            </button>
+              <ListChecks className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">ตัวชี้วัด ({indicators.length})</span>
+              <span className="hidden sm:inline">ตัวชี้วัดพฤติกรรม ({indicators.length})</span>
+            </motion.button>
           </div>
 
           {canRecordBehavior && (
-            <button
+            <motion.button
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
               type="button"
               onClick={() => openRecordModal({ presetType: 'merit' })}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0b2e47] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0b2e47] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               บันทึกพฤติกรรม
-            </button>
+            </motion.button>
           )}
         </div>
       </div>
 
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`rounded-2xl border p-4 flex items-center justify-between gap-3 text-sm ${
-            feedback.type === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {feedback.type === 'error' ? (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Check className="w-4 h-4 shrink-0" />
-            )}
-            <span>{feedback.text}</span>
+      {readOnlyArchive && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm text-rose-950 flex items-center gap-3">
+          <Lock className="w-5 h-5 text-rose-700 shrink-0" />
+          <div>
+            <p className="font-semibold">ภาคเรียนนี้ถูกปิดและล็อกข้อมูลถาวรแล้ว (โหมดอ่านอย่างเดียว)</p>
+            <p className="text-xs text-rose-800 mt-0.5">
+              ผู้ดูแลระบบได้ปิดภาคเรียนนี้แล้ว จึงไม่สามารถบันทึกหรือลบรายการคะแนนพฤติกรรมเพิ่มเติมได้
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
-            aria-label="ปิดการแจ้งเตือน"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
       )}
 
-      {/* KPI Overview Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">นักเรียนที่ประเมิน</p>
-          <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-            {kpiStats.total} <span className="text-sm font-normal text-slate-500">คน</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {roomFilter === 'ALL' ? 'ทุกห้องเรียนที่รับผิดชอบ' : `ห้องเรียน ${roomFilter}`}
-          </p>
-        </div>
+      {/* Animated Feedback Toast (matching RollCallView) */}
+      <AnimatePresence>
+        {feedback && (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={`rounded-2xl border p-4 flex items-center justify-between gap-3 text-sm ${
+              feedback.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {feedback.type === 'error' ? (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              ) : (
+                <Check className="w-4 h-4 shrink-0" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="p-1 rounded-lg hover:bg-black/5 cursor-pointer shrink-0"
+              aria-label="ปิดการแจ้งเตือน"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">คะแนนพฤติกรรมเฉลี่ย</p>
-          <p className="text-2xl font-bold text-[#0F3D5E] font-mono tabular-nums mt-1">
-            {kpiStats.avgScore}{' '}
-            <span className="text-sm font-normal text-slate-500">/ {baseScore}</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">คำนวณจากคะแนนตั้งต้นและรายการจริง</p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">กลุ่มประพฤติดีเยี่ยม</p>
-          <p className="text-2xl font-bold text-emerald-700 font-mono tabular-nums mt-1">
-            {kpiStats.excellentCount} <span className="text-sm font-normal text-slate-500">คน</span>
-          </p>
-          <p className="text-xs text-emerald-700 mt-1">คะแนนสุทธิ ≥ 100 คะแนน</p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">กลุ่มเฝ้าระวัง / ต้องดูแล</p>
-          <p className="text-2xl font-bold text-amber-700 font-mono tabular-nums mt-1">
-            {kpiStats.riskCount} <span className="text-sm font-normal text-slate-500">คน</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">คะแนนต่ำกว่า 80 คะแนน</p>
-        </div>
+      {/* Interactive 4-Column Status Filter Strip (matching RollCallView on Phone/Tablet & Desktop) */}
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5 xl:gap-3">
+        {(
+          [
+            {
+              key: 'ALL' as const,
+              label: 'นักเรียนที่ประเมิน',
+              shortLabel: 'ทั้งหมด',
+              count: kpiStats.total,
+              sub: roomFilter === 'ALL' ? 'ทุกห้องเรียนที่รับผิดชอบ' : `ห้องเรียน ${roomFilter}`,
+              textClass: 'text-slate-900',
+              activeBorder: 'border-[#0F3D5E]/50 bg-sky-50/70 ring-2 ring-[#0F3D5E]/15',
+              barClass: 'bg-[#0F3D5E]',
+              pct: 100,
+            },
+            {
+              key: 'excellent' as const,
+              label: 'ดีเยี่ยม (≥100)',
+              shortLabel: 'ดีเยี่ยม',
+              count: kpiStats.excellentCount,
+              sub: 'คะแนนสุทธิ ≥ 100 คะแนน',
+              textClass: 'text-emerald-700',
+              activeBorder: 'border-emerald-400 bg-emerald-50/80 ring-2 ring-emerald-500/20',
+              barClass: 'bg-emerald-600',
+              pct: kpiStats.total > 0 ? Math.round((kpiStats.excellentCount / kpiStats.total) * 100) : 0,
+            },
+            {
+              key: 'normal' as const,
+              label: 'ดี / ปกติ (80–99)',
+              shortLabel: 'ปกติ',
+              count: kpiStats.normalCount,
+              sub: `ค่าเฉลี่ย ${kpiStats.avgScore} / ${baseScore}`,
+              textClass: 'text-sky-700',
+              activeBorder: 'border-sky-400 bg-sky-50/80 ring-2 ring-sky-500/20',
+              barClass: 'bg-sky-600',
+              pct: kpiStats.total > 0 ? Math.round((kpiStats.normalCount / kpiStats.total) * 100) : 0,
+            },
+            {
+              key: 'risk' as const,
+              label: 'เฝ้าระวัง (<80)',
+              shortLabel: 'ดูแล',
+              count: kpiStats.riskCount,
+              sub: `เฝ้าระวัง ${kpiStats.watchCount} · พิเศษ ${kpiStats.criticalCount}`,
+              textClass: 'text-amber-700',
+              activeBorder: 'border-amber-400 bg-amber-50/80 ring-2 ring-amber-500/20',
+              barClass: 'bg-amber-500',
+              pct: kpiStats.total > 0 ? Math.round((kpiStats.riskCount / kpiStats.total) * 100) : 0,
+            },
+          ] as const
+        ).map((card) => {
+          const isSelected = tierFilter === card.key && subTab === 'scores';
+          return (
+            <motion.button
+              key={card.key}
+              type="button"
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+              onClick={() => {
+                setSubTab('scores');
+                setTierFilter((prev) =>
+                  card.key === 'ALL' ? 'ALL' : prev === card.key ? 'ALL' : card.key
+                );
+              }}
+              aria-pressed={isSelected}
+              className={`text-left rounded-xl xl:rounded-2xl border p-2.5 sm:p-3 xl:p-4 transition-all cursor-pointer space-y-1 xl:space-y-2 ${
+                isSelected && card.key !== 'ALL'
+                  ? card.activeBorder
+                  : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
+              }`}
+            >
+              <span className="block text-[11px] sm:text-xs font-medium text-slate-600 truncate">
+                <span className="sm:hidden">{card.shortLabel}</span>
+                <span className="hidden sm:inline">{card.label}</span>
+              </span>
+              <div className="flex items-baseline justify-between gap-1">
+                <p className={`text-lg sm:text-xl xl:text-2xl font-bold font-mono tabular-nums ${card.textClass}`}>
+                  {card.count}
+                  <span className="hidden xl:inline text-xs font-normal text-slate-500 ml-1.5 font-sans">
+                    คน
+                  </span>
+                </p>
+                <span className="hidden xl:inline text-[11px] font-mono tabular-nums text-slate-400">
+                  {card.pct}%
+                </span>
+              </div>
+              <p className="hidden xl:block text-xs text-slate-500 truncate">{card.sub}</p>
+              <div className="hidden xl:block h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${card.pct}%` }}
+                  transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: 'easeOut' }}
+                  className={`h-full rounded-full ${card.barClass}`}
+                />
+              </div>
+            </motion.button>
+          );
+        })}
       </div>
 
       {/* Filter Bar */}
@@ -799,13 +1020,14 @@ export function BehaviorManageView({
           {subTab === 'scores' && (
             <select
               value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value as 'ALL' | BehaviorConductTier)}
+              onChange={(e) => setTierFilter(e.target.value as 'ALL' | 'risk' | BehaviorConductTier)}
               aria-label="กรองตามระดับพฤติกรรม"
               className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-[#0F3D5E]"
             >
               <option value="ALL">ทุกระดับพฤติกรรม</option>
               <option value="excellent">ดีเยี่ยม (≥ 100)</option>
               <option value="normal">ดี / ปกติ (80–99)</option>
+              <option value="risk">เฝ้าระวัง / ต้องดูแล (&lt; 80)</option>
               <option value="watch">เฝ้าระวัง (60–79)</option>
               <option value="critical">ต้องดูแลพิเศษ (&lt; 60)</option>
             </select>
@@ -921,8 +1143,137 @@ export function BehaviorManageView({
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs sm:text-sm">
+            <>
+              {/* Phone & Tablet (< xl): Touch-first Roster with RollCallView Pop Effects */}
+              <div className="xl:hidden divide-y divide-slate-100">
+                {filteredSummaries.map((item) => {
+                  const popEffect =
+                    recentPop?.studentId === item.student.id ? recentPop : null;
+                  const tileToneClass =
+                    item.conduct.tier === 'excellent'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : item.conduct.tier === 'normal'
+                        ? 'border-sky-200 bg-sky-50 text-sky-800'
+                        : item.conduct.tier === 'watch'
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : 'border-red-200 bg-red-50 text-red-800';
+                  const popRingClass =
+                    popEffect?.type === 'merit'
+                      ? 'ring-4 ring-emerald-400/50'
+                      : popEffect?.type === 'demerit'
+                        ? 'ring-4 ring-red-400/50'
+                        : '';
+                  const popBadgeClass =
+                    popEffect?.type === 'merit'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-red-600 text-white';
+
+                  return (
+                    <div
+                      key={item.student.id}
+                      className="px-3.5 py-3 sm:px-5 sm:py-3.5 hover:bg-slate-50/70 transition-colors relative"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPickerStudentId(item.student.id)}
+                        className="group w-full text-left flex items-center gap-3 sm:gap-3.5 rounded-xl p-1 -m-1 hover:bg-slate-100/80 transition-colors cursor-pointer"
+                      >
+                        <div className="relative shrink-0">
+                          <motion.div
+                            animate={
+                              popEffect && !prefersReducedMotion
+                                ? { scale: [1, 1.16, 1] }
+                                : { scale: 1 }
+                            }
+                            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center transition-colors ${tileToneClass} ${popRingClass}`}
+                          >
+                            <span className="text-sm font-bold font-mono tabular-nums">
+                              {item.student.numberInRoom}
+                            </span>
+                          </motion.div>
+
+                          {popEffect && (
+                            <motion.span
+                              key={popEffect.key}
+                              initial={
+                                prefersReducedMotion
+                                  ? { opacity: 1 }
+                                  : { opacity: 0, y: 2, scale: 0.85 }
+                              }
+                              animate={
+                                prefersReducedMotion
+                                  ? { opacity: 1 }
+                                  : { opacity: 1, y: -10, scale: 1 }
+                              }
+                              transition={{ duration: 0.16 }}
+                              className={`pointer-events-none absolute -top-2 -right-3 px-1.5 py-0.5 rounded-md text-[10px] font-bold shadow-xs inline-flex items-center gap-0.5 whitespace-nowrap ${popBadgeClass}`}
+                            >
+                              <Check className="w-2.5 h-2.5" />
+                              {popEffect.signedLabel}
+                            </motion.span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm sm:text-base font-semibold text-slate-900 group-hover:text-[#0F3D5E] transition-colors truncate">
+                            {item.student.fullName}
+                          </p>
+                          <div className="flex items-center gap-x-1.5 text-xs text-slate-500 mt-0.5 truncate">
+                            <span className="shrink-0">{item.student.classroom}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums shrink-0">
+                              รหัส {item.student.studentCode}
+                            </span>
+                            {item.meritPoints > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-emerald-700 font-medium shrink-0">
+                                  +{item.meritPoints}
+                                </span>
+                              </>
+                            )}
+                            {item.demeritPoints > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-red-700 font-medium shrink-0">
+                                  -{item.demeritPoints}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 pl-1">
+                          <div className="text-right">
+                            <p className="text-base font-bold font-mono tabular-nums text-slate-900 leading-none">
+                              {item.netScore}
+                            </p>
+                            <p
+                              className={`text-[10px] font-semibold mt-0.5 whitespace-nowrap ${
+                                item.conduct.tier === 'excellent'
+                                  ? 'text-emerald-700'
+                                  : item.conduct.tier === 'normal'
+                                    ? 'text-sky-700'
+                                    : item.conduct.tier === 'watch'
+                                      ? 'text-amber-700'
+                                      : 'text-red-700'
+                              }`}
+                            >
+                              {item.conduct.label}
+                            </p>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0F3D5E] transition-colors" />
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop (xl+): Preserved full data table */}
+              <div className="hidden xl:block overflow-x-auto">
+                <table className="w-full text-xs sm:text-sm">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="text-left font-medium px-4 py-3">ห้อง / เลขที่</th>
@@ -947,9 +1298,20 @@ export function BehaviorManageView({
                           onClick={() => onSelectStudent(item.student)}
                           className="text-left group cursor-pointer"
                         >
-                          <p className="font-semibold text-slate-900 group-hover:text-[#0F3D5E] group-hover:underline">
-                            {item.student.fullName}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-semibold text-slate-900 group-hover:text-[#0F3D5E] group-hover:underline">
+                              {item.student.fullName}
+                            </p>
+                            {pdpaConsentsByStudent?.[item.student.id]?.consentStatus === 'declined' && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-rose-200 bg-rose-50 text-rose-700 text-[10px] font-medium"
+                                title="ผู้ปกครองไม่ยินยอม PDPA"
+                              >
+                                <ShieldAlert className="w-3 h-3" />
+                                PDPA: ไม่ยินยอม
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-500 font-mono tabular-nums">
                             รหัส {item.student.studentCode} · บันทึกแล้ว {item.totalEvents} ครั้ง
                           </p>
@@ -1021,7 +1383,8 @@ export function BehaviorManageView({
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1052,8 +1415,81 @@ export function BehaviorManageView({
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs sm:text-sm">
+            <>
+              {/* Mobile & Tablet (< xl): Compact touch-friendly behavior log cards */}
+              <div className="xl:hidden divide-y divide-slate-100">
+                {filteredLogs.map((rec) => {
+                  const isConfirming = confirmDeleteRecordId === rec.id;
+                  const allowDelete = canDeleteRecord(rec);
+                  return (
+                    <div key={rec.id} className="px-4 py-3.5 space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            {rec.studentName}
+                          </p>
+                          <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                            {formatThaiShortDate(rec.dateKey)} · {rec.classroom}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-xl font-mono tabular-nums text-xs font-bold shrink-0 ${
+                            rec.pointsDelta > 0
+                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                              : 'bg-red-50 border border-red-200 text-red-700'
+                          }`}
+                        >
+                          {rec.pointsDelta > 0 ? `+${rec.pointsDelta}` : rec.pointsDelta}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-slate-800">{rec.indicatorTitle}</p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="truncate">
+                          {rec.category} · โดย {rec.recordedByName}
+                        </span>
+                        {allowDelete &&
+                          (isConfirming ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busyId === rec.id}
+                                onClick={() => handleConfirmDeleteRecord(rec)}
+                                className="min-h-[28px] px-2.5 py-0.5 rounded-lg bg-red-600 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                              >
+                                {busyId === rec.id ? 'กำลังลบ...' : 'ยืนยันลบ'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRecordId(null)}
+                                className="min-h-[28px] px-2 py-0.5 rounded-lg border border-slate-200 text-slate-600 text-xs cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRecordId(rec.id)}
+                              className="inline-flex items-center gap-1 text-red-600 font-medium cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              ลบ
+                            </button>
+                          ))}
+                      </div>
+                      {rec.note && (
+                        <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
+                          {rec.note}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop (xl+): Preserved table */}
+              <div className="hidden xl:block overflow-x-auto">
+                <table className="w-full text-xs sm:text-sm">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="text-left font-medium px-4 py-3">วันที่</th>
@@ -1138,7 +1574,8 @@ export function BehaviorManageView({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1211,8 +1648,69 @@ export function BehaviorManageView({
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs sm:text-sm">
+              <>
+                {/* Mobile & Tablet (< xl): Touch-friendly indicator cards */}
+                <div className="xl:hidden divide-y divide-slate-100">
+                  {filteredIndicators.map((ind) => (
+                    <div
+                      key={ind.id}
+                      className={`px-4 py-3.5 space-y-2 ${!ind.active ? 'bg-slate-50/60 opacity-75' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-[#0F3D5E]">
+                              {ind.code}
+                            </span>
+                            <span className="text-xs text-slate-500">{ind.category}</span>
+                          </div>
+                          <p className="text-sm font-semibold text-slate-900 mt-0.5">{ind.title}</p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-xl font-mono tabular-nums text-xs font-bold shrink-0 ${
+                            ind.type === 'merit'
+                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                              : 'bg-red-50 border border-red-200 text-red-700'
+                          }`}
+                        >
+                          {ind.type === 'merit' ? `+${ind.points}` : `-${ind.points}`}
+                        </span>
+                      </div>
+                      {ind.description && (
+                        <p className="text-xs text-slate-500">{ind.description}</p>
+                      )}
+                      {canManageIndicators && (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className={ind.active ? 'text-xs text-emerald-700 font-medium' : 'text-xs text-slate-400'}>
+                            {ind.active ? 'เปิดใช้งาน' : 'ปิดชั่วคราว'}
+                          </span>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openIndicatorModal(ind)}
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              แก้ไข
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onToggleIndicatorActive(ind)}
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                              {ind.active ? 'ปิด' : 'เปิด'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop (xl+): Preserved table */}
+                <div className="hidden xl:block overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <tr>
                       <th className="text-left font-medium px-4 py-3">รหัส</th>
@@ -1322,22 +1820,36 @@ export function BehaviorManageView({
                     })}
                   </tbody>
                 </table>
-              </div>
+                </div>
+              </>
             )}
           </div>
         </div>
       )}
 
       {/* Modal: Record Student Behavior (Single or Batch) */}
-      {recordModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="record-behavior-title"
-        >
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+      <AnimatePresence>
+        {recordModalOpen && (
+          <motion.div
+            key="record-behavior-backdrop"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="record-behavior-title"
+          >
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white/95 backdrop-blur-md border border-white/80 rounded-[28px] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-[0_24px_64px_-12px_rgba(15,23,42,0.22),0_8px_24px_-8px_rgba(15,23,42,0.10)]"
+            >
+            <div className="px-6 pt-5 pb-4 border-b border-slate-200/70 bg-gradient-to-b from-slate-50/90 to-white/60 flex items-center justify-between gap-3">
               <div>
                 <h3 id="record-behavior-title" className="text-base sm:text-lg font-bold text-slate-900">
                   บันทึกคะแนนพฤติกรรมนักเรียน
@@ -1349,7 +1861,7 @@ export function BehaviorManageView({
               <button
                 type="button"
                 onClick={() => setRecordModalOpen(false)}
-                className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                 aria-label="ปิดหน้าต่าง"
               >
                 <X className="w-5 h-5" />
@@ -1357,32 +1869,104 @@ export function BehaviorManageView({
             </div>
 
             <form onSubmit={handleSubmitBehaviorRecord} className="p-6 overflow-y-auto space-y-4 flex-1">
-              {/* Type Switcher */}
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
-                <button
+              {/* 2-Column Interactive Gradient Type Cards */}
+              <div className="grid grid-cols-2 gap-3.5">
+                <motion.button
+                  whileHover={prefersReducedMotion ? undefined : { y: -3 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  animate={{ scale: recordType === 'merit' && !prefersReducedMotion ? 1.03 : 1 }}
+                  transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
                   type="button"
-                  onClick={() => handleRecordTypeSwitch('merit')}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  aria-pressed={recordType === 'merit'}
+                  onClick={() => {
+                    handleRecordTypeSwitch('merit');
+                    onBehaviorTapEffect?.('merit', 'เลือก: เพิ่มคะแนน (+)');
+                  }}
+                  className={`relative rounded-[20px] border-2 p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-all duration-300 ease-out ${
                     recordType === 'merit'
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
+                      ? 'bg-gradient-to-br from-emerald-50 via-emerald-100/85 to-teal-50 border-emerald-500 shadow-[0_14px_30px_-8px_rgba(16,185,129,0.34)]'
+                      : 'bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/40 border-slate-200/80 hover:border-emerald-300 shadow-[0_6px_18px_-8px_rgba(15,23,42,0.12)]'
                   }`}
                 >
-                  <PlusCircle className="w-4 h-4" />
-                  พฤติกรรมเชิงบวก (+คะแนน)
-                </button>
-                <button
+                  {recordType === 'merit' && (
+                    <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-emerald-500 text-white shadow-sm shadow-emerald-500/40 flex items-center justify-center">
+                      <Check className="w-3.5 h-3.5 stroke-[2.6]" />
+                    </span>
+                  )}
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-300 ${
+                      recordType === 'merit'
+                        ? 'bg-emerald-500 text-white shadow-sm'
+                        : 'bg-emerald-100/80 text-emerald-600'
+                    }`}
+                  >
+                    <PlusCircle className="w-6 h-6 stroke-[2.1]" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p
+                      className={`text-sm font-bold leading-tight ${
+                        recordType === 'merit' ? 'text-emerald-950' : 'text-slate-800'
+                      }`}
+                    >
+                      เพิ่มคะแนน (+)
+                    </p>
+                    <p
+                      className={`text-[11px] ${
+                        recordType === 'merit' ? 'text-emerald-800/85' : 'text-slate-500'
+                      }`}
+                    >
+                      พฤติกรรมเชิงบวก
+                    </p>
+                  </div>
+                </motion.button>
+                <motion.button
+                  whileHover={prefersReducedMotion ? undefined : { y: -3 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  animate={{ scale: recordType === 'demerit' && !prefersReducedMotion ? 1.03 : 1 }}
+                  transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
                   type="button"
-                  onClick={() => handleRecordTypeSwitch('demerit')}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  aria-pressed={recordType === 'demerit'}
+                  onClick={() => {
+                    handleRecordTypeSwitch('demerit');
+                    onBehaviorTapEffect?.('demerit', 'เลือก: หักคะแนน (-)');
+                  }}
+                  className={`relative rounded-[20px] border-2 p-4 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-all duration-300 ease-out ${
                     recordType === 'demerit'
-                      ? 'bg-red-700 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
+                      ? 'bg-gradient-to-br from-rose-50 via-rose-100/85 to-red-50/80 border-rose-500 shadow-[0_14px_30px_-8px_rgba(244,63,94,0.34)]'
+                      : 'bg-gradient-to-br from-rose-50/70 via-white to-red-50/40 border-slate-200/80 hover:border-rose-300 shadow-[0_6px_18px_-8px_rgba(15,23,42,0.12)]'
                   }`}
                 >
-                  <MinusCircle className="w-4 h-4" />
-                  พฤติกรรมต้องปรับปรุง (-คะแนน)
-                </button>
+                  {recordType === 'demerit' && (
+                    <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-rose-500 text-white shadow-sm shadow-rose-500/40 flex items-center justify-center">
+                      <Check className="w-3.5 h-3.5 stroke-[2.6]" />
+                    </span>
+                  )}
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-300 ${
+                      recordType === 'demerit'
+                        ? 'bg-rose-500 text-white shadow-sm'
+                        : 'bg-rose-100/80 text-rose-600'
+                    }`}
+                  >
+                    <MinusCircle className="w-6 h-6 stroke-[2.1]" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p
+                      className={`text-sm font-bold leading-tight ${
+                        recordType === 'demerit' ? 'text-rose-950' : 'text-slate-800'
+                      }`}
+                    >
+                      หักคะแนน (-)
+                    </p>
+                    <p
+                      className={`text-[11px] ${
+                        recordType === 'demerit' ? 'text-rose-800/85' : 'text-slate-500'
+                      }`}
+                    >
+                      พฤติกรรมต้องปรับปรุง
+                    </p>
+                  </div>
+                </motion.button>
               </div>
 
               <div className="grid sm:grid-cols-12 gap-3">
@@ -1553,27 +2137,41 @@ export function BehaviorManageView({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modal: Create / Edit Behavior Indicator */}
-      {indicatorModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="indicator-modal-title"
-        >
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+      <AnimatePresence>
+        {indicatorModalOpen && (
+          <motion.div
+            key="indicator-modal-backdrop"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="indicator-modal-title"
+          >
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white/95 backdrop-blur-md border border-white/80 rounded-[28px] w-full max-w-lg overflow-hidden shadow-[0_24px_64px_-12px_rgba(15,23,42,0.22),0_8px_24px_-8px_rgba(15,23,42,0.10)]"
+            >
+            <div className="px-6 pt-5 pb-4 border-b border-slate-200/70 bg-gradient-to-b from-slate-50/90 to-white/60 flex items-center justify-between">
               <h3 id="indicator-modal-title" className="text-base sm:text-lg font-bold text-slate-900">
                 {editingIndicator ? 'แก้ไขตัวชี้วัดพฤติกรรม' : 'เพิ่มตัวชี้วัดพฤติกรรมใหม่'}
               </h3>
               <button
                 type="button"
                 onClick={() => setIndicatorModalOpen(false)}
-                className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                 aria-label="ปิดหน้าต่าง"
               >
                 <X className="w-5 h-5" />
@@ -1690,9 +2288,30 @@ export function BehaviorManageView({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile & Tablet Touch-First Motion Graphic Quick Picker Pop-up */}
+      <BehaviorQuickPickerModal
+        summary={pickerSummary}
+        indicators={indicators}
+        defaultDateKey={selectedDate || getTodayDateKey()}
+        canRecord={canRecordBehavior}
+        saving={savingRecord}
+        onTapTypeEffect={(type) =>
+          onBehaviorTapEffect?.(
+            type,
+            type === 'merit' ? 'เลือก: เพิ่มคะแนน (+)' : 'เลือก: หักคะแนน (-)'
+          )
+        }
+        onQuickSave={handleQuickPickerSave}
+        onOpenDetail={() => {
+          if (pickerSummary) onSelectStudent(pickerSummary.student);
+        }}
+        onClose={() => setPickerStudentId(null)}
+      />
     </div>
   );
 }

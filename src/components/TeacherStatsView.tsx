@@ -11,11 +11,12 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertTriangle,
   Award,
-  BookOpen,
   Calendar,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Layers,
   TrendingUp,
@@ -43,7 +44,6 @@ import { sortStudentsByClassAndNumber } from '../utils/classrooms';
 import {
   formatThaiDate,
   formatThaiMonthYear,
-  formatThaiShortDate,
   getTodayDateKey,
   THAI_MONTHS_SHORT,
 } from '../utils/thaiDates';
@@ -62,13 +62,38 @@ interface TeacherStatsViewProps {
   semesterCode?: string;
   baseScore?: number;
   hasHomeroomScope: boolean;
-  hasTeachingScope: boolean;
   loading?: boolean;
   onSelectStudent?: (student: Student) => void;
 }
 
 type StatsTimeframe = 'daily' | 'monthly' | 'semester';
-type StatsScopeMode = 'homeroom' | 'subject';
+type RiskFilterMode = 'all' | 'critical' | 'watch';
+
+interface SubjectRiskItem {
+  subjectId: string;
+  label: string;
+  attended: number;
+  total: number;
+  absent: number;
+  leave: number;
+  rate: number;
+}
+
+interface LowAttendanceRiskStudent {
+  student: Student;
+  flagpoleTotal: number;
+  flagpoleAttended: number;
+  flagpoleAbsent: number;
+  flagpoleLeave: number;
+  flagpoleLate: number;
+  flagpoleRate: number;
+  riskSubjects: SubjectRiskItem[];
+  watchSubjects: SubjectRiskItem[];
+  worstRate: number;
+  level: 'critical' | 'watch';
+  isFlagpoleCritical: boolean;
+  isFlagpoleWatch: boolean;
+}
 
 function CircularArcGauge({
   percent,
@@ -203,40 +228,38 @@ export function TeacherStatsView({
   semesterCode = CURRENT_SEMESTER_CODE,
   baseScore = DEFAULT_BEHAVIOR_BASE_SCORE,
   hasHomeroomScope,
-  hasTeachingScope,
   loading = false,
   onSelectStudent,
 }: TeacherStatsViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const [timeframe, setTimeframe] = useState<StatsTimeframe>('daily');
-  const [scopeMode, setScopeMode] = useState<StatsScopeMode>(
-    hasHomeroomScope || !hasTeachingScope ? 'homeroom' : 'subject'
-  );
   const [activeRoomFilter, setActiveRoomFilter] = useState<string>('ALL');
   const [dailyDate, setDailyDate] = useState<string>(selectedDate || getTodayDateKey());
   const [selectedMonth, setSelectedMonth] = useState<string>(
     (selectedDate || getTodayDateKey()).slice(0, 7)
   );
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('ALL');
+  const [riskFilter, setRiskFilter] = useState<RiskFilterMode>('all');
+  const [showAllDailyRisk, setShowAllDailyRisk] = useState(false);
 
-  const effectiveScopeMode: StatsScopeMode =
-    scopeMode === 'subject' && hasTeachingScope
-      ? 'subject'
-      : hasHomeroomScope
-        ? 'homeroom'
-        : hasTeachingScope
-          ? 'subject'
-          : 'homeroom';
+  const effectiveRoomFilter =
+    activeRoomFilter !== 'ALL' && classrooms.includes(activeRoomFilter)
+      ? activeRoomFilter
+      : 'ALL';
+
+  const homeroomRoomSet = useMemo(() => new Set(classrooms), [classrooms]);
 
   const activeStudents = useMemo(
-    () => sortStudentsByClassAndNumber(students.filter((s) => s.active)),
-    [students]
+    () =>
+      sortStudentsByClassAndNumber(
+        students.filter((s) => s.active && homeroomRoomSet.has(s.classroom))
+      ),
+    [students, homeroomRoomSet]
   );
 
   const scopedStudents = useMemo(() => {
-    if (activeRoomFilter === 'ALL') return activeStudents;
-    return activeStudents.filter((s) => s.classroom === activeRoomFilter);
-  }, [activeStudents, activeRoomFilter]);
+    if (effectiveRoomFilter === 'ALL') return activeStudents;
+    return activeStudents.filter((s) => s.classroom === effectiveRoomFilter);
+  }, [activeStudents, effectiveRoomFilter]);
 
   const scopedStudentIds = useMemo(
     () => new Set(scopedStudents.map((s) => s.id)),
@@ -251,15 +274,17 @@ export function TeacherStatsView({
     [attendanceDays]
   );
 
+  const nonHolidayDayKeys = useMemo(
+    () => new Set(nonHolidayDays.map((d) => d.dateKey)),
+    [nonHolidayDays]
+  );
+
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
     for (const d of nonHolidayDays) set.add(d.monthKey);
-    for (const s of sessions) {
-      if (!s.isCancelled) set.add(s.dateKey.slice(0, 7));
-    }
     if (set.size === 0) set.add((selectedDate || getTodayDateKey()).slice(0, 7));
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [nonHolidayDays, sessions, selectedDate]);
+  }, [nonHolidayDays, selectedDate]);
 
   const activeMonth = availableMonths.includes(selectedMonth)
     ? selectedMonth
@@ -268,88 +293,13 @@ export function TeacherStatsView({
   const recentDates = useMemo(() => {
     const set = new Set<string>();
     for (const d of nonHolidayDays.slice(-7)) set.add(d.dateKey);
-    for (const s of sessions) {
-      if (!s.isCancelled) set.add(s.dateKey);
-    }
     if (dailyDate) set.add(dailyDate);
     if (selectedDate) set.add(selectedDate);
     return Array.from(set).sort((a, b) => a.localeCompare(b)).slice(-7);
-  }, [nonHolidayDays, sessions, dailyDate, selectedDate]);
+  }, [nonHolidayDays, dailyDate, selectedDate]);
 
-  const filteredSessions = useMemo(() => {
-    return sessions.filter((s) => {
-      if (s.isCancelled) return false;
-      if (selectedSubjectId !== 'ALL' && s.subjectId !== selectedSubjectId) return false;
-      if (activeRoomFilter !== 'ALL' && s.classroom !== activeRoomFilter) return false;
-      return true;
-    });
-  }, [sessions, selectedSubjectId, activeRoomFilter]);
-
-  const filteredSessionIds = useMemo(
-    () => new Set(filteredSessions.map((s) => s.id)),
-    [filteredSessions]
-  );
-
-  const filteredClassRecords = useMemo(
-    () => classRecords.filter((r) => filteredSessionIds.has(r.sessionId)),
-    [classRecords, filteredSessionIds]
-  );
-
-  // Scoped Daily Stats
+  // Scoped Homeroom Daily Stats
   const dailyStats = useMemo(() => {
-    if (effectiveScopeMode === 'subject') {
-      const daySessions = filteredSessions.filter((s) => s.dateKey === dailyDate);
-      const daySessionIds = new Set(daySessions.map((s) => s.id));
-      const dayClassRecs = filteredClassRecords.filter((r) => daySessionIds.has(r.sessionId));
-      const total = daySessions.reduce((sum, s) => sum + s.totalStudents, 0);
-      const present = daySessions.reduce((sum, s) => sum + s.presentCount, 0);
-      const late = daySessions.reduce((sum, s) => sum + s.lateCount, 0);
-      const leave = daySessions.reduce((sum, s) => sum + s.leaveCount, 0);
-      const absent = daySessions.reduce((sum, s) => sum + s.absentCount, 0);
-      const rate = total > 0 ? Number((((present + late) / total) * 100).toFixed(1)) : 100;
-
-      const breakdown = daySessions.map((s) => {
-        const sub = subjects.find((item) => item.id === s.subjectId);
-        const cap = Math.max(1, s.totalStudents);
-        return {
-          key: s.id,
-          name: `${sub?.subjectCode || s.subjectName} · ${s.classroom}`,
-          subLabel: `คาบ ${s.periodNumber}`,
-          total: s.totalStudents,
-          present: s.presentCount,
-          late: s.lateCount,
-          leave: s.leaveCount,
-          absent: s.absentCount,
-          rate: Number((((s.presentCount + s.lateCount) / cap) * 100).toFixed(1)),
-        };
-      });
-
-      const attentionRows = dayClassRecs
-        .filter((r) => r.status !== 'present')
-        .map((r) => {
-          const student = activeStudents.find((s) => s.id === r.studentId);
-          return {
-            id: r.id,
-            student,
-            name: r.studentName,
-            classroom: r.classroom,
-            status: r.status as AttendanceStatus,
-            detail: `${r.subjectName} คาบ ${r.periodNumber}`,
-          };
-        });
-
-      return {
-        total,
-        present,
-        late,
-        leave,
-        absent,
-        rate,
-        breakdown,
-        attentionRows,
-        isHoliday: false,
-      };
-    }
 
     const dayMeta = attendanceDays.find((d) => d.dateKey === dailyDate);
     const dayRecs = allRecords.filter(
@@ -391,7 +341,7 @@ export function TeacherStatsView({
       }
     }
 
-    const roomsToShow = activeRoomFilter === 'ALL' ? classrooms : [activeRoomFilter];
+    const roomsToShow = effectiveRoomFilter === 'ALL' ? classrooms : [effectiveRoomFilter];
     const breakdown = roomsToShow.map((room) => {
       const roomStudents = scopedStudents.filter((s) => s.classroom === room);
       let rp = 0;
@@ -434,103 +384,17 @@ export function TeacherStatsView({
       isHoliday: Boolean(dayMeta?.isHoliday),
     };
   }, [
-    effectiveScopeMode,
-    filteredSessions,
-    filteredClassRecords,
     dailyDate,
-    subjects,
-    activeStudents,
     attendanceDays,
     allRecords,
     scopedStudentIds,
     scopedStudents,
-    activeRoomFilter,
+    effectiveRoomFilter,
     classrooms,
   ]);
 
-  // Scoped Monthly Stats
+  // Scoped Homeroom Monthly Stats
   const monthlyStats = useMemo(() => {
-    if (effectiveScopeMode === 'subject') {
-      const monthSessions = filteredSessions.filter((s) => s.dateKey.startsWith(activeMonth));
-      const byDate = new Map<
-        string,
-        {
-          dateKey: string;
-          present: number;
-          late: number;
-          leave: number;
-          absent: number;
-          total: number;
-          sessionsCount: number;
-        }
-      >();
-      for (const s of monthSessions) {
-        const curr = byDate.get(s.dateKey) || {
-          dateKey: s.dateKey,
-          present: 0,
-          late: 0,
-          leave: 0,
-          absent: 0,
-          total: 0,
-          sessionsCount: 0,
-        };
-        curr.present += s.presentCount;
-        curr.late += s.lateCount;
-        curr.leave += s.leaveCount;
-        curr.absent += s.absentCount;
-        curr.total += s.totalStudents;
-        curr.sessionsCount += 1;
-        byDate.set(s.dateKey, curr);
-      }
-      const daysList = Array.from(byDate.values())
-        .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
-        .map((d) => ({
-          ...d,
-          dayNum: Number(d.dateKey.slice(8, 10)),
-          shortLabel: formatThaiShortDate(d.dateKey),
-          rate: d.total > 0 ? Number((((d.present + d.late) / d.total) * 100).toFixed(1)) : 100,
-        }));
-
-      const totalCap = daysList.reduce((acc, d) => acc + d.total, 0);
-      const present = daysList.reduce((acc, d) => acc + d.present, 0);
-      const late = daysList.reduce((acc, d) => acc + d.late, 0);
-      const leave = daysList.reduce((acc, d) => acc + d.leave, 0);
-      const absent = daysList.reduce((acc, d) => acc + d.absent, 0);
-      const avgRate =
-        totalCap > 0 ? Number((((present + late) / totalCap) * 100).toFixed(1)) : 100;
-
-      // Top students needing attention in month
-      const monthSessionIds = new Set(monthSessions.map((s) => s.id));
-      const stuMap = new Map<string, { name: string; room: string; absent: number; late: number }>();
-      for (const r of filteredClassRecords) {
-        if (!monthSessionIds.has(r.sessionId)) continue;
-        if (r.status !== 'absent' && r.status !== 'late') continue;
-        const curr = stuMap.get(r.studentId) || {
-          name: r.studentName,
-          room: r.classroom,
-          absent: 0,
-          late: 0,
-        };
-        if (r.status === 'absent') curr.absent += 1;
-        else curr.late += 1;
-        stuMap.set(r.studentId, curr);
-      }
-      const topStudents = Array.from(stuMap.entries())
-        .map(([id, val]) => ({ id, ...val, score: val.absent * 3 + val.late }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 6);
-
-      return {
-        daysList,
-        schoolDays: daysList.length,
-        present,
-        late,
-        leave,
-        absent,
-        avgRate,
-        topStudents,
-      };
-    }
 
     const monthDays = nonHolidayDays.filter((d) => d.monthKey === activeMonth);
     const monthRecs = allRecords.filter(
@@ -606,128 +470,14 @@ export function TeacherStatsView({
       avgRate,
       topStudents,
     };
-  }, [
-    effectiveScopeMode,
-    filteredSessions,
-    filteredClassRecords,
-    activeMonth,
-    nonHolidayDays,
-    allRecords,
-    scopedStudentIds,
-    scopedStudents,
-  ]);
+  }, [activeMonth, nonHolidayDays, allRecords, scopedStudentIds, scopedStudents]);
 
-  // Scoped Semester Stats
+  // Scoped Homeroom Semester Stats
   const semesterStats = useMemo(() => {
-    if (effectiveScopeMode === 'subject') {
-      const monthMap = new Map<
-        string,
-        { label: string; present: number; late: number; leave: number; absent: number; total: number }
-      >();
-      for (const s of filteredSessions) {
-        const mKey = s.dateKey.slice(0, 7);
-        const mIdx = Number(mKey.slice(5, 7)) - 1;
-        const curr = monthMap.get(mKey) || {
-          label: THAI_MONTHS_SHORT[mIdx] || mKey,
-          present: 0,
-          late: 0,
-          leave: 0,
-          absent: 0,
-          total: 0,
-        };
-        curr.present += s.presentCount;
-        curr.late += s.lateCount;
-        curr.leave += s.leaveCount;
-        curr.absent += s.absentCount;
-        curr.total += s.totalStudents;
-        monthMap.set(mKey, curr);
-      }
-
-      const trendData = Array.from(monthMap.entries())
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([, val]) => ({
-          label: val.label,
-          rate:
-            val.total > 0 ? Number((((val.present + val.late) / val.total) * 100).toFixed(1)) : 100,
-          absent: val.absent,
-          late: val.late,
-          present: val.present,
-        }));
-
-      const totalCap = filteredSessions.reduce((acc, s) => acc + s.totalStudents, 0);
-      const present = filteredSessions.reduce((acc, s) => acc + s.presentCount, 0);
-      const late = filteredSessions.reduce((acc, s) => acc + s.lateCount, 0);
-      const leave = filteredSessions.reduce((acc, s) => acc + s.leaveCount, 0);
-      const absent = filteredSessions.reduce((acc, s) => acc + s.absentCount, 0);
-      const avgRate =
-        totalCap > 0 ? Number((((present + late) / totalCap) * 100).toFixed(1)) : 100;
-
-      // Per-student 80% attendance tiers across filtered sessions
-      const stuCountMap = new Map<string, { attended: number; total: number }>();
-      for (const r of filteredClassRecords) {
-        const curr = stuCountMap.get(r.studentId) || { attended: 0, total: 0 };
-        curr.total += 1;
-        if (r.status === 'present' || r.status === 'late') curr.attended += 1;
-        stuCountMap.set(r.studentId, curr);
-      }
-
-      let tierExcellent = 0;
-      let tierNormal = 0;
-      let tierRisk = 0;
-      for (const [, val] of stuCountMap.entries()) {
-        const pct = val.total > 0 ? (val.attended / val.total) * 100 : 100;
-        if (pct >= 90) tierExcellent += 1;
-        else if (pct >= 80) tierNormal += 1;
-        else tierRisk += 1;
-      }
-
-      // Subject comparison
-      const subMap = new Map<
-        string,
-        { label: string; present: number; late: number; total: number; sessionsCount: number }
-      >();
-      for (const s of filteredSessions) {
-        const sub = subjects.find((item) => item.id === s.subjectId);
-        const key = `${s.subjectId}_${s.classroom}`;
-        const curr = subMap.get(key) || {
-          label: `${sub?.subjectCode || s.subjectName} (${s.classroom})`,
-          present: 0,
-          late: 0,
-          total: 0,
-          sessionsCount: 0,
-        };
-        curr.present += s.presentCount;
-        curr.late += s.lateCount;
-        curr.total += s.totalStudents;
-        curr.sessionsCount += 1;
-        subMap.set(key, curr);
-      }
-      const groupBars = Array.from(subMap.values()).map((g) => ({
-        label: g.label,
-        sub: `${g.sessionsCount} คาบ`,
-        rate: g.total > 0 ? Number((((g.present + g.late) / g.total) * 100).toFixed(1)) : 100,
-      }));
-
-      return {
-        trendData,
-        periodsCount: filteredSessions.length,
-        present,
-        late,
-        leave,
-        absent,
-        avgRate,
-        tierExcellent,
-        tierNormal,
-        tierRisk,
-        groupBars,
-      };
-    }
-
-    // Homeroom semester stats across all non-holiday days
     const recsByDate = new Map<string, AttendanceRecord[]>();
     const stuAbsentOrLeave = new Map<string, number>();
     for (const r of allRecords) {
-      if (!scopedStudentIds.has(r.studentId)) continue;
+      if (!scopedStudentIds.has(r.studentId) || !nonHolidayDayKeys.has(r.dateKey)) continue;
       const list = recsByDate.get(r.dateKey) || [];
       list.push(r);
       recsByDate.set(r.dateKey, list);
@@ -807,7 +557,7 @@ export function TeacherStatsView({
       else tierRisk += 1;
     }
 
-    const roomsToShow = activeRoomFilter === 'ALL' ? classrooms : [activeRoomFilter];
+    const roomsToShow = effectiveRoomFilter === 'ALL' ? classrooms : [effectiveRoomFilter];
     const groupBars = roomsToShow.map((room) => {
       const roomStudents = scopedStudents.filter((s) => s.classroom === room);
       const roomIds = new Set(roomStudents.map((s) => s.id));
@@ -838,17 +588,154 @@ export function TeacherStatsView({
       groupBars,
     };
   }, [
-    effectiveScopeMode,
-    filteredSessions,
-    filteredClassRecords,
-    subjects,
     allRecords,
     scopedStudentIds,
     scopedStudents,
     nonHolidayDays,
-    activeRoomFilter,
+    nonHolidayDayKeys,
+    effectiveRoomFilter,
     classrooms,
   ]);
+
+  // Homeroom students at risk of low attendance (< 80% critical, 80-84.9% watch)
+  const lowAttendanceRiskStudents = useMemo<LowAttendanceRiskStudent[]>(() => {
+    const flagpoleCounts = new Map<string, { absent: number; leave: number; late: number }>();
+    for (const r of allRecords) {
+      if (!scopedStudentIds.has(r.studentId) || !nonHolidayDayKeys.has(r.dateKey)) continue;
+      if (r.status === 'present') continue;
+      const curr = flagpoleCounts.get(r.studentId) || { absent: 0, leave: 0, late: 0 };
+      if (r.status === 'absent') curr.absent += 1;
+      else if (r.status === 'leave') curr.leave += 1;
+      else if (r.status === 'late') curr.late += 1;
+      flagpoleCounts.set(r.studentId, curr);
+    }
+
+    const validSessionMap = new Map<string, ClassAttendanceSession>();
+    for (const s of sessions) {
+      if (!s.isCancelled) validSessionMap.set(s.id, s);
+    }
+    const subjectMetaMap = new Map<string, SubjectEntity>();
+    for (const sub of subjects) {
+      subjectMetaMap.set(sub.id, sub);
+    }
+
+    const perStudentSubject = new Map<
+      string,
+      Map<string, { attended: number; absent: number; leave: number; total: number; fallbackName: string }>
+    >();
+    for (const r of classRecords) {
+      if (!scopedStudentIds.has(r.studentId)) continue;
+      const sess = validSessionMap.get(r.sessionId);
+      if (!sess) continue;
+      let stuSubMap = perStudentSubject.get(r.studentId);
+      if (!stuSubMap) {
+        stuSubMap = new Map();
+        perStudentSubject.set(r.studentId, stuSubMap);
+      }
+      const entry = stuSubMap.get(sess.subjectId) || {
+        attended: 0,
+        absent: 0,
+        leave: 0,
+        total: 0,
+        fallbackName: r.subjectName || sess.subjectName || sess.subjectId,
+      };
+      entry.total += 1;
+      if (r.status === 'present' || r.status === 'late') entry.attended += 1;
+      else if (r.status === 'absent') entry.absent += 1;
+      else if (r.status === 'leave') entry.leave += 1;
+      stuSubMap.set(sess.subjectId, entry);
+    }
+
+    const flagpoleTotal = nonHolidayDays.length;
+    const list: LowAttendanceRiskStudent[] = [];
+
+    for (const stu of scopedStudents) {
+      const fp = flagpoleCounts.get(stu.id) || { absent: 0, leave: 0, late: 0 };
+      const flagpoleAttended = Math.max(0, flagpoleTotal - fp.absent - fp.leave);
+      const flagpoleRate =
+        flagpoleTotal > 0 ? Number(((flagpoleAttended / flagpoleTotal) * 100).toFixed(1)) : 100;
+
+      const isFlagpoleCritical = flagpoleTotal > 0 && flagpoleRate < 80;
+      const isFlagpoleWatch = flagpoleTotal > 0 && flagpoleRate >= 80 && flagpoleRate < 85;
+
+      const riskSubjects: SubjectRiskItem[] = [];
+      const watchSubjects: SubjectRiskItem[] = [];
+      let worstRate = flagpoleTotal > 0 ? flagpoleRate : 100;
+
+      const stuSubMap = perStudentSubject.get(stu.id);
+      if (stuSubMap) {
+        for (const [subjectId, entry] of stuSubMap.entries()) {
+          if (entry.total <= 0) continue;
+          const rate = Number(((entry.attended / entry.total) * 100).toFixed(1));
+          if (rate < worstRate) worstRate = rate;
+          const sub = subjectMetaMap.get(subjectId);
+          const item: SubjectRiskItem = {
+            subjectId,
+            label: sub?.subjectCode || entry.fallbackName,
+            attended: entry.attended,
+            total: entry.total,
+            absent: entry.absent,
+            leave: entry.leave,
+            rate,
+          };
+          if (rate < 80) riskSubjects.push(item);
+          else if (rate < 85) watchSubjects.push(item);
+        }
+      }
+
+      riskSubjects.sort((a, b) => a.rate - b.rate);
+      watchSubjects.sort((a, b) => a.rate - b.rate);
+
+      const isCritical = isFlagpoleCritical || riskSubjects.length > 0;
+      const isWatch = !isCritical && (isFlagpoleWatch || watchSubjects.length > 0);
+      if (!isCritical && !isWatch) continue;
+
+      list.push({
+        student: stu,
+        flagpoleTotal,
+        flagpoleAttended,
+        flagpoleAbsent: fp.absent,
+        flagpoleLeave: fp.leave,
+        flagpoleLate: fp.late,
+        flagpoleRate,
+        riskSubjects,
+        watchSubjects,
+        worstRate,
+        level: isCritical ? 'critical' : 'watch',
+        isFlagpoleCritical,
+        isFlagpoleWatch,
+      });
+    }
+
+    list.sort((a, b) => {
+      if (a.level !== b.level) return a.level === 'critical' ? -1 : 1;
+      if (a.worstRate !== b.worstRate) return a.worstRate - b.worstRate;
+      if (a.flagpoleAbsent !== b.flagpoleAbsent) return b.flagpoleAbsent - a.flagpoleAbsent;
+      return a.student.numberInRoom - b.student.numberInRoom;
+    });
+
+    return list;
+  }, [allRecords, scopedStudentIds, nonHolidayDayKeys, nonHolidayDays.length, sessions, subjects, classRecords, scopedStudents]);
+
+  const criticalRiskCount = useMemo(
+    () => lowAttendanceRiskStudents.filter((i) => i.level === 'critical').length,
+    [lowAttendanceRiskStudents]
+  );
+
+  const watchRiskCount = useMemo(
+    () => lowAttendanceRiskStudents.filter((i) => i.level === 'watch').length,
+    [lowAttendanceRiskStudents]
+  );
+
+  const filteredRiskStudents = useMemo(() => {
+    if (riskFilter === 'critical') {
+      return lowAttendanceRiskStudents.filter((i) => i.level === 'critical');
+    }
+    if (riskFilter === 'watch') {
+      return lowAttendanceRiskStudents.filter((i) => i.level === 'watch');
+    }
+    return lowAttendanceRiskStudents;
+  }, [lowAttendanceRiskStudents, riskFilter]);
 
   // Scoped Behavior Balance Summary (shown in semester tab if behavior records exist)
   const behaviorOverview = useMemo(() => {
@@ -891,30 +778,227 @@ export function TeacherStatsView({
     };
   }, [behaviorRecords, scopedStudentIds, scopedStudents, baseScore]);
 
+  const homeroomLabel =
+    effectiveRoomFilter === 'ALL'
+      ? classrooms.length > 0
+        ? `ห้องประจำชั้น ${classrooms.join(', ')}`
+        : 'ยังไม่ได้กำหนดห้องประจำชั้น'
+      : `ห้องประจำชั้น ${effectiveRoomFilter}`;
+
   const heroHeadline =
     timeframe === 'daily'
       ? {
-          title: 'สถิติประจำวัน',
+          title: 'สถิติห้องประจำชั้นรายวัน',
           sub: formatThaiDate(dailyDate),
           rate: dailyStats.rate,
-          meta:
-            effectiveScopeMode === 'subject'
-              ? `${dailyStats.breakdown.length} คาบสอน · ${dailyStats.total} คน`
-              : `${scopedStudents.length} คน · ขาด ${dailyStats.absent} สาย ${dailyStats.late}`,
+          meta: `${scopedStudents.length} คน · ขาด ${dailyStats.absent} สาย ${dailyStats.late}${
+            criticalRiskCount > 0 ? ` · เสี่ยง ${criticalRiskCount} คน` : ''
+          }`,
         }
       : timeframe === 'monthly'
         ? {
-            title: 'สถิติรายเดือน',
+            title: 'สถิติห้องประจำชั้นรายเดือน',
             sub: formatThaiMonthYear(activeMonth),
             rate: monthlyStats.avgRate,
-            meta: `${monthlyStats.schoolDays} วันทำการ · มาเรียนเฉลี่ย ${monthlyStats.avgRate}%`,
+            meta: `${monthlyStats.schoolDays} วันทำการ · มาเรียนเฉลี่ย ${monthlyStats.avgRate}%${
+              criticalRiskCount > 0 ? ` · เสี่ยง ${criticalRiskCount} คน` : ''
+            }`,
           }
         : {
-            title: 'สถิติรายภาคเรียน',
+            title: 'สถิติห้องประจำชั้นรายภาคเรียน',
             sub: `ภาคเรียนที่ ${semesterCode.split('-')[1] || '1'}/${semesterCode.split('-')[0] || '2569'}`,
             rate: semesterStats.avgRate,
-            meta: `${semesterStats.periodsCount} ${effectiveScopeMode === 'subject' ? 'คาบเรียน' : 'วันเปิดเรียน'} · ${scopedStudents.length} คน`,
+            meta: `${semesterStats.periodsCount} วันเปิดเรียน · ${scopedStudents.length} คน${
+              criticalRiskCount > 0 ? ` · เสี่ยง ${criticalRiskCount} คน` : ''
+            }`,
           };
+
+  const renderRiskStudentsCard = (compact = false) => {
+    const visibleItems =
+      compact && !showAllDailyRisk ? filteredRiskStudents.slice(0, 5) : filteredRiskStudents;
+    const hasMore = compact && filteredRiskStudents.length > 5;
+
+    return (
+      <div className="bg-white border border-rose-200/80 rounded-2xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-rose-100 bg-rose-50/50 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0 mt-0.5">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 leading-tight">
+                  นักเรียนที่เสี่ยงเวลาเรียนน้อย
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  เฉพาะห้องประจำชั้น · เวลาเรียนต่ำกว่า 80% หรือใกล้เกณฑ์ 80–85%
+                </p>
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
+                {criticalRiskCount}
+              </span>
+              <span className="text-[11px] text-slate-500 ml-1">เสี่ยง</span>
+              {watchRiskCount > 0 && (
+                <p className="text-[10px] font-mono tabular-nums text-amber-700 font-semibold">
+                  เฝ้าระวัง {watchRiskCount}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {lowAttendanceRiskStudents.length > 0 && (
+            <div className="grid grid-cols-3 gap-1 bg-white/90 border border-slate-200/80 p-1 rounded-xl">
+              {(
+                [
+                  { id: 'all', label: `ทั้งหมด (${lowAttendanceRiskStudents.length})` },
+                  { id: 'critical', label: `ต่ำกว่า 80% (${criticalRiskCount})` },
+                  { id: 'watch', label: `80–85% (${watchRiskCount})` },
+                ] as const
+              ).map((tab) => {
+                const active = riskFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setRiskFilter(tab.id);
+                      setShowAllDailyRisk(false);
+                    }}
+                    className={`min-h-[34px] px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
+                      active
+                        ? tab.id === 'critical'
+                          ? 'bg-rose-600 text-white'
+                          : tab.id === 'watch'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-[#0F3D5E] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {lowAttendanceRiskStudents.length === 0 ? (
+          <div className="px-4 py-6 text-center text-xs sm:text-sm text-emerald-700 font-medium flex items-center justify-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>ยังไม่พบนักเรียนในห้องประจำชั้นที่เสี่ยงเวลาเรียนน้อย</span>
+          </div>
+        ) : visibleItems.length === 0 ? (
+          <div className="px-4 py-6 text-center text-xs text-slate-500 font-medium">
+            ไม่มีนักเรียนในกลุ่มตัวกรองนี้
+          </div>
+        ) : (
+          <>
+            <div className="divide-y divide-slate-100">
+              {visibleItems.map((item) => {
+                const isCritical = item.level === 'critical';
+                const gaugeColor = isCritical ? '#F43F5E' : '#F59E0B';
+                const gaugeTrack = isCritical ? '#FFE4E6' : '#FEF3C7';
+                const subjectAlerts = [...item.riskSubjects, ...item.watchSubjects];
+
+                return (
+                  <button
+                    key={item.student.id}
+                    type="button"
+                    disabled={!onSelectStudent}
+                    onClick={() => onSelectStudent?.(item.student)}
+                    className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer disabled:cursor-default min-h-[64px]"
+                  >
+                    <CircularArcGauge
+                      percent={item.worstRate}
+                      color={gaugeColor}
+                      trackColor={gaugeTrack}
+                      size={50}
+                      strokeWidth={5}
+                      label={`${Math.round(item.worstRate)}%`}
+                    />
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-slate-900 truncate">
+                          {item.student.fullName}
+                        </p>
+                        <span
+                          className={`text-[11px] font-bold shrink-0 ${
+                            isCritical ? 'text-rose-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {isCritical ? 'เสี่ยง < 80%' : 'ใกล้เกณฑ์'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600">
+                        <span className="font-medium text-slate-700">
+                          {item.student.classroom} เลขที่ {item.student.numberInRoom}
+                        </span>
+                        {item.flagpoleTotal > 0 && (
+                          <span className="font-mono tabular-nums">
+                            เสาธง {item.flagpoleAttended}/{item.flagpoleTotal} วัน ({item.flagpoleRate}%)
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
+                        {item.flagpoleAbsent > 0 && (
+                          <span className="font-semibold text-rose-700">
+                            ขาด {item.flagpoleAbsent}
+                          </span>
+                        )}
+                        {item.flagpoleLeave > 0 && (
+                          <span className="font-semibold text-sky-700">
+                            ลา {item.flagpoleLeave}
+                          </span>
+                        )}
+                        {item.flagpoleLate > 0 && (
+                          <span className="font-semibold text-amber-700">
+                            สาย {item.flagpoleLate}
+                          </span>
+                        )}
+                        {subjectAlerts.slice(0, 3).map((sub) => (
+                          <span
+                            key={sub.subjectId}
+                            className={`font-semibold ${
+                              sub.rate < 80 ? 'text-rose-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {sub.label} {sub.rate}% ({sub.attended}/{sub.total} คาบ)
+                          </span>
+                        ))}
+                        {subjectAlerts.length > 3 && (
+                          <span className="text-slate-500">+{subjectAlerts.length - 3} วิชา</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {onSelectStudent && (
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {hasMore && (
+              <button
+                type="button"
+                onClick={() => setShowAllDailyRisk((prev) => !prev)}
+                className="w-full py-2.5 border-t border-slate-100 text-xs font-semibold text-[#0F3D5E] hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                {showAllDailyRisk
+                  ? 'ย่อรายการ'
+                  : `ดูทั้งหมด (${filteredRiskStudents.length} คน)`}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
 
   if (loading) {
     return (
@@ -926,6 +1010,23 @@ export function TeacherStatsView({
           ))}
         </div>
         <div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (!hasHomeroomScope || classrooms.length === 0) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-3">
+        <div className="w-12 h-12 rounded-2xl bg-slate-100 text-[#0F3D5E] flex items-center justify-center mx-auto">
+          <Users className="w-6 h-6" />
+        </div>
+        <h2 className="text-base sm:text-lg font-bold text-slate-900">
+          ยังไม่ได้กำหนดห้องประจำชั้น
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+          หน้าสถิติสำหรับครูจะแสดงเฉพาะข้อมูลนักเรียนในห้องประจำชั้นที่คุณดูแลเท่านั้น
+          กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดห้องประจำชั้นให้กับบัญชีของคุณ
+        </p>
       </div>
     );
   }
@@ -1009,6 +1110,7 @@ export function TeacherStatsView({
                 </span>
               </div>
               <h2 className="text-lg sm:text-xl font-bold leading-tight">{heroHeadline.title}</h2>
+              <p className="text-xs font-semibold text-amber-200 truncate">{homeroomLabel}</p>
               <p className="text-xs text-sky-100/95 truncate">{heroHeadline.sub}</p>
               <p className="text-[11px] text-emerald-200/95 font-medium truncate">
                 {heroHeadline.meta}
@@ -1054,69 +1156,25 @@ export function TeacherStatsView({
           })}
         </div>
 
-        {/* Scope & Classroom/Subject Filters (only shown when relevant) */}
-        {(hasHomeroomScope && hasTeachingScope) || classrooms.length > 1 || (effectiveScopeMode === 'subject' && subjects.length > 1) ? (
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 px-1">
-            {hasHomeroomScope && hasTeachingScope && (
-              <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setScopeMode('homeroom')}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    effectiveScopeMode === 'homeroom'
-                      ? 'bg-white text-[#0F3D5E] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  หน้าเสาธง
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeMode('subject')}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    effectiveScopeMode === 'subject'
-                      ? 'bg-white text-[#0F3D5E] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  รายวิชาที่สอน
-                </button>
-              </div>
-            )}
-
-            {classrooms.length > 1 && (
-              <select
-                value={activeRoomFilter}
-                onChange={(e) => setActiveRoomFilter(e.target.value)}
-                aria-label="กรองห้องเรียน"
-                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
-              >
-                <option value="ALL">ทุกห้องที่ดูแล</option>
-                {classrooms.map((room) => (
-                  <option key={room} value={room}>
-                    ห้อง {room}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {effectiveScopeMode === 'subject' && subjects.length > 1 && (
-              <select
-                value={selectedSubjectId}
-                onChange={(e) => setSelectedSubjectId(e.target.value)}
-                aria-label="กรองรายวิชา"
-                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
-              >
-                <option value="ALL">ทุกรายวิชาที่สอน</option>
-                {subjects.map((sub) => (
-                  <option key={sub.id} value={sub.id}>
-                    {sub.subjectCode} · {sub.subjectName}
-                  </option>
-                ))}
-              </select>
-            )}
+        {/* Homeroom Classroom Filter (only shown when teacher oversees >1 homeroom) */}
+        {classrooms.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 px-1">
+            <span className="text-xs font-semibold text-slate-600">กรองห้องประจำชั้น</span>
+            <select
+              value={effectiveRoomFilter}
+              onChange={(e) => setActiveRoomFilter(e.target.value)}
+              aria-label="กรองห้องประจำชั้น"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
+            >
+              <option value="ALL">ทุกห้องประจำชั้น ({classrooms.length} ห้อง)</option>
+              {classrooms.map((room) => (
+                <option key={room} value={room}>
+                  ห้อง {room}
+                </option>
+              ))}
+            </select>
           </div>
-        ) : null}
+        )}
       </div>
 
       {/* ==================== TAB 1: DAILY STATS ==================== */}
@@ -1250,6 +1308,9 @@ export function TeacherStatsView({
             })}
           </div>
 
+          {/* Low Attendance Risk Students (Homeroom only) */}
+          {renderRiskStudentsCard(true)}
+
           {/* Segmented Horizontal Proportion Graphic */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1312,12 +1373,8 @@ export function TeacherStatsView({
           {dailyStats.breakdown.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {effectiveScopeMode === 'subject'
-                    ? 'กราฟิกสรุปแต่ละคาบที่สอนวันนี้'
-                    : 'กราฟิกแยกตามห้องเรียน'}
-                </h3>
-                <BookOpen className="w-4 h-4 text-[#0F3D5E]" />
+                <h3 className="text-sm font-bold text-slate-900">กราฟิกแยกตามห้องประจำชั้น</h3>
+                <Users className="w-4 h-4 text-[#0F3D5E]" />
               </div>
               <div className="space-y-3">
                 {dailyStats.breakdown.map((row) => (
@@ -1636,6 +1693,9 @@ export function TeacherStatsView({
               </div>
             )}
           </div>
+
+          {/* Low Attendance Risk Students (Homeroom only) */}
+          {renderRiskStudentsCard(false)}
         </motion.div>
       )}
 
@@ -1732,13 +1792,14 @@ export function TeacherStatsView({
             </div>
           </div>
 
-          {/* Semester Weekly / Monthly Trend Bar & Area Graphic */}
+          {/* Low Attendance Risk Students (Homeroom only) */}
+          {renderRiskStudentsCard(false)}
+
+          {/* Semester Weekly Trend Bar Graphic */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
-                {effectiveScopeMode === 'subject'
-                  ? 'กราฟอัตราเข้าเรียนรายเดือนตลอดภาคเรียน'
-                  : 'กราฟแนวโน้มรายสัปดาห์ตลอดภาคเรียน'}
+                กราฟแนวโน้มรายสัปดาห์ตลอดภาคเรียน
               </h3>
               <span className="text-xs text-slate-500 font-mono tabular-nums">
                 ขาด {semesterStats.absent} · สาย {semesterStats.late}
@@ -1770,13 +1831,11 @@ export function TeacherStatsView({
             )}
           </div>
 
-          {/* Classroom / Subject Comparison Bars */}
+          {/* Classroom Comparison Bars */}
           {semesterStats.groupBars.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">
-                {effectiveScopeMode === 'subject'
-                  ? 'เปรียบเทียบอัตราเข้าเรียนตามรายวิชา'
-                  : 'เปรียบเทียบอัตราเข้าเรียนแต่ละห้อง'}
+                เปรียบเทียบอัตราเข้าเรียนแต่ละห้องประจำชั้น
               </h3>
               <div className="space-y-3">
                 {semesterStats.groupBars.map((bar) => (

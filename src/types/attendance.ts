@@ -32,7 +32,7 @@ export const ROLE_META: Record<
   advisor: {
     label: 'ครูประจำชั้น / ผู้สอนรายวิชา',
     shortLabel: 'ครูประจำชั้น/สอน',
-    description: 'เช็คชื่อหน้าเสาธง แจ้งเตือนผู้ปกครองทาง LINE ติดตามขาดคาบเฉพาะห้องที่ปรึกษา และเช็คชื่อในชั้นเรียน/ปพ.5 เฉพาะรายวิชาที่สอนในบัญชีเดียว',
+    description: 'เช็คชื่อหน้าเสาธง ติดตามขาดคาบเฉพาะห้องที่ปรึกษา และเช็คชื่อในชั้นเรียน/ปพ.5 เฉพาะรายวิชาที่สอนในบัญชีเดียว',
     badgeClass: 'bg-sky-50 text-sky-900 border-sky-200',
     scopeLabel: 'ห้องที่ปรึกษา & รายวิชาที่สอน',
   },
@@ -158,6 +158,7 @@ export interface UserProfile {
   assignedSubjects: string[];
   active: boolean;
   authProvider: AuthProviderType;
+  sessionEpoch?: number;
   needsSchemaAlignment?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -256,6 +257,7 @@ export interface SchoolSettings {
   currentSemesterCode: string;
   executiveLineGroupTitle?: string;
   behaviorBaseScore?: number;
+  archivedSemesters?: string[];
   updatedByUid: string;
   updatedByName: string;
   createdAt?: unknown;
@@ -268,13 +270,19 @@ export type AuditActionType =
   | 'academic_setup'
   | 'holiday_toggle'
   | 'semester_change'
+  | 'semester_archive'
   | 'classroom_promote'
+  | 'classroom_manage'
   | 'role_change'
   | 'seed_cleanup'
   | 'db_maintenance'
   | 'settings_update'
   | 'behavior_indicator'
-  | 'behavior_record';
+  | 'behavior_record'
+  | 'data_export'
+  | 'system_backup'
+  | 'pdpa_consent'
+  | 'security_session';
 
 export interface AuditLogEntry {
   id: string;
@@ -286,6 +294,30 @@ export interface AuditLogEntry {
   actorName: string;
   actorRole: UserRole;
   createdAt?: unknown;
+}
+
+export type PdpaConsentStatus = 'pending' | 'consented' | 'declined';
+export type PdpaConsentMethod = 'paper' | 'digital_parent' | 'verbal_verified';
+
+export interface PdpaConsentRecord {
+  id: string;
+  schoolId: typeof SCHOOL_ID;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  classroom: string;
+  consentStatus: PdpaConsentStatus;
+  allowAttendanceAlert: boolean;
+  allowPhotoVerify: boolean;
+  allowAcademicAnalytics: boolean;
+  parentSignerName: string;
+  consentMethod: PdpaConsentMethod;
+  consentDateKey: string;
+  note: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export type BehaviorIndicatorType = 'merit' | 'demerit';

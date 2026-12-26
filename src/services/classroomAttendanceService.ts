@@ -842,7 +842,7 @@ export async function togglePeriodCancelled(params: {
 }
 
 export async function sendTruancyLineAlert(params: {
-  user: User;
+  user?: User;
   senderName: string;
   dateKey: string;
   student: Student;
@@ -853,13 +853,7 @@ export async function sendTruancyLineAlert(params: {
   lineText: string;
   error?: string;
 }> {
-  const { user, senderName, dateKey, student, absentPeriods, flagpoleStatus } = params;
-  const periodSummary = [...absentPeriods]
-    .sort((a, b) => a.periodNumber - b.periodNumber)
-    .map((p) => `คาบ ${p.periodNumber} (${p.subjectName})`)
-    .join(', ');
-
-  const flagpoleText = STATUS_META[flagpoleStatus].shortLabel;
+  const { senderName, dateKey, student, absentPeriods, flagpoleStatus } = params;
   const lineText = formatLineTruancyAlertMessage({
     dateKey,
     student,
@@ -867,39 +861,6 @@ export async function sendTruancyLineAlert(params: {
     flagpoleStatus,
     senderName,
   });
-
-  const notifId = makeSafeId('truancy', `${dateKey}_${student.id}`);
-  const notifRef = doc(db, 'parentNotifications', notifId);
-  const shortMsg = clampStr(
-    `ติดตามเข้าเรียน (${student.classroom}): ${student.fullName} หน้าเสาธง "${flagpoleText}" แต่ไม่เข้าเรียน ${periodSummary}`,
-    BLUEPRINT_LIMITS.MAX_MESSAGE
-  );
-
-  try {
-    const existing = await getDoc(notifRef);
-    if (!existing.exists()) {
-      await setDoc(notifRef, {
-        schoolId: SCHOOL_ID,
-        dateKey,
-        studentId: student.id,
-        studentName: clampStr(student.fullName, BLUEPRINT_LIMITS.MAX_NAME),
-        classroom: clampStr(student.classroom, BLUEPRINT_LIMITS.MAX_ROOM),
-        parentName: clampStr(student.parentName, BLUEPRINT_LIMITS.MAX_NAME),
-        status: 'absent',
-        message: shortMsg,
-        channel: 'line',
-        deliveryStatus: 'sent',
-        parentReply: '',
-        acknowledgedAtIso: '',
-        sentByUid: user.uid,
-        sentByName: clampStr(senderName || 'ครูผู้ติดตาม', BLUEPRINT_LIMITS.MAX_NAME),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `parentNotifications/${notifId}`);
-  }
 
   return { ok: true, lineText };
 }

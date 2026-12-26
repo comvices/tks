@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
-  BellRing,
   Check,
+  ClipboardCheck,
   Copy,
   ExternalLink,
   Eye,
@@ -121,7 +121,7 @@ function LoginMinimalGraphic({ compact = false }: { compact?: boolean }) {
 }
 
 /**
- * Artistic color-wash & vector wave splash backdrop for the white lower area on Phone & Tablet (< lg)
+ * Subtle wave & color-splash graphic on mobile/tablet white sheet (< lg)
  */
 function LoginBottomSplashGraphic() {
   return (
@@ -129,127 +129,31 @@ function LoginBottomSplashGraphic() {
       className="lg:hidden pointer-events-none select-none absolute inset-0 overflow-hidden"
       aria-hidden="true"
     >
-      {/* Top-right emerald & sky radial color splash */}
-      <div
-        className="absolute -top-16 -right-16 w-64 h-64 rounded-full opacity-70"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(16,185,129,0.16) 0%, rgba(14,165,233,0.10) 46%, rgba(255,255,255,0) 72%)',
-        }}
-      />
-
-      {/* Mid-left warm gold & sky color splash */}
-      <div
-        className="absolute top-1/3 -left-20 w-60 h-60 rounded-full opacity-70"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(245,158,11,0.14) 0%, rgba(56,189,248,0.08) 48%, rgba(255,255,255,0) 72%)',
-        }}
-      />
-
-      {/* Bottom-right navy & emerald glow */}
-      <div
-        className="absolute -bottom-20 -right-14 w-72 h-72 rounded-full opacity-75"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(15,61,94,0.15) 0%, rgba(16,185,129,0.12) 46%, rgba(255,255,255,0) 74%)',
-        }}
-      />
-
-      {/* Upper-right crisp geometric splash accent */}
-      <svg
-        viewBox="0 0 240 160"
-        className="absolute -top-2 -right-2 w-48 sm:w-56 h-auto opacity-85"
-      >
-        <defs>
-          <linearGradient id="splashTopArcGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.06" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M90,0 C130,45 185,48 240,92 L240,0 Z"
-          fill="url(#splashTopArcGrad)"
-        />
-        <path
-          d="M135,12 C168,38 202,42 232,68"
-          fill="none"
-          stroke="#10B981"
-          strokeOpacity="0.22"
-          strokeWidth="1.75"
-          strokeDasharray="4 6"
-          strokeLinecap="round"
-        />
-        <circle
-          cx="188"
-          cy="34"
-          r="5"
-          fill="#F59E0B"
-          fillOpacity="0.28"
-        />
-        <circle cx="212" cy="54" r="3" fill="#0EA5E9" fillOpacity="0.32" />
-      </svg>
-
-      {/* Bottom sweeping organic wave ribbons & playful school-palette splashes */}
       <svg
         viewBox="0 0 480 180"
         preserveAspectRatio="none"
-        className="absolute inset-x-0 bottom-0 w-full h-36 sm:h-44"
+        className="absolute inset-x-0 bottom-0 w-full h-36 sm:h-44 opacity-80"
       >
         <defs>
           <linearGradient id="splashWaveNavy" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#0F3D5E" stopOpacity="0.12" />
-            <stop offset="55%" stopColor="#0EA5E9" stopOpacity="0.10" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.14" />
+            <stop offset="0%" stopColor="#0F3D5E" stopOpacity="0.09" />
+            <stop offset="55%" stopColor="#0EA5E9" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#10B981" stopOpacity="0.10" />
           </linearGradient>
           <linearGradient id="splashWaveEmerald" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0%" stopColor="#10B981" stopOpacity="0.16" />
-            <stop offset="50%" stopColor="#38BDF8" stopOpacity="0.10" />
-            <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.15" />
-          </linearGradient>
-          <linearGradient id="splashWaveGold" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.14" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.06" />
+            <stop offset="0%" stopColor="#10B981" stopOpacity="0.10" />
+            <stop offset="50%" stopColor="#38BDF8" stopOpacity="0.07" />
+            <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.09" />
           </linearGradient>
         </defs>
 
-        {/* Soft flowing back wave */}
         <path
           d="M0,118 C95,62 195,144 300,98 C375,65 430,84 480,58 L480,180 L0,180 Z"
           fill="url(#splashWaveNavy)"
         />
-
-        {/* Mid emerald-gold ribbon wave */}
         <path
           d="M0,142 C110,174 205,94 332,126 C398,142 444,116 480,104 L480,180 L0,180 Z"
           fill="url(#splashWaveEmerald)"
-        />
-
-        {/* Crisp gold accent swoop */}
-        <path
-          d="M0,164 C135,134 250,176 382,146 C426,136 458,140 480,148 L480,180 L0,180 Z"
-          fill="url(#splashWaveGold)"
-        />
-
-        {/* Fine graphic curve line */}
-        <path
-          d="M-10,132 C108,82 212,150 326,104 C394,76 440,94 492,72"
-          fill="none"
-          stroke="#0F3D5E"
-          strokeOpacity="0.14"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        />
-
-        {/* Subtle paint droplet accents */}
-        <circle cx="58" cy="112" r="7" fill="#10B981" fillOpacity="0.18" />
-        <circle cx="82" cy="128" r="3.5" fill="#F59E0B" fillOpacity="0.28" />
-        <circle cx="412" cy="78" r="9" fill="#0EA5E9" fillOpacity="0.16" />
-        <circle cx="386" cy="96" r="4" fill="#10B981" fillOpacity="0.25" />
-        <path
-          d="M236,112 L238.5,117 L243.5,119.5 L238.5,122 L236,127 L233.5,122 L228.5,119.5 L233.5,117 Z"
-          fill="#F59E0B"
-          fillOpacity="0.32"
         />
       </svg>
     </div>
@@ -377,7 +281,7 @@ export function SignInScreen({
   const showingSetup = !bootstrapInitialized && setupMode;
 
   return (
-    <div className="min-h-dvh bg-slate-100 lg:bg-white flex flex-col md:items-center md:justify-center md:p-6 lg:p-0 lg:grid lg:grid-cols-12 lg:items-stretch">
+    <div className="min-h-dvh bg-slate-50 flex flex-col md:items-center md:justify-center md:p-6 lg:p-0 lg:grid lg:grid-cols-12 lg:items-stretch">
       {/* Mobile App-Style Photo + Graphic Header (Phone < 768px only) */}
       <div className="md:hidden relative bg-[#0F3D5E] text-white px-5 pt-6 pb-12 overflow-hidden">
         {/* School Courtyard Photograph Backdrop */}
@@ -464,11 +368,11 @@ export function SignInScreen({
                   </div>
                 </div>
                 <div className="flex items-start gap-2.5">
-                  <BellRing className="w-4 h-4 lg:w-5 lg:h-5 text-amber-300 shrink-0 mt-0.5" />
+                  <ClipboardCheck className="w-4 h-4 lg:w-5 lg:h-5 text-amber-300 shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-xs lg:text-sm font-medium">แจ้งเตือนผู้ปกครอง</p>
+                    <p className="text-xs lg:text-sm font-medium">เช็คชื่อรายคาบ &amp; พฤติกรรม</p>
                     <p className="text-[11px] lg:text-xs text-slate-200/80">
-                      คัดลอกสรุปส่ง LINE ได้ทันที
+                      ติดตามความเสี่ยงขาดเรียนและคะแนนความประพฤติ
                     </p>
                   </div>
                 </div>
@@ -493,7 +397,7 @@ export function SignInScreen({
           transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
           className="flex-1 md:col-span-7 lg:col-span-5 -mt-6 md:mt-0 rounded-t-3xl md:rounded-none bg-white flex flex-col justify-center px-5 py-6 sm:px-8 sm:py-8 lg:p-12 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] md:shadow-none relative z-20 overflow-hidden"
         >
-          {/* Decorative graphic splashes on lower white area (Phone & Tablet < lg) */}
+          {/* Decorative graphic splashes on white authentication area (All screens) */}
           <LoginBottomSplashGraphic />
 
           <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
@@ -516,7 +420,7 @@ export function SignInScreen({
               </div>
             </div>
 
-            <div className="space-y-4 rounded-2xl border border-slate-200/80 bg-white/95 p-4 sm:p-5 md:p-6 shadow-[0_8px_28px_rgba(15,61,94,0.06)] lg:bg-slate-50/60 lg:shadow-none lg:border-slate-200">
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 md:p-6 shadow-xs">
               {connectionWarning && (
                 <div
                   role="alert"

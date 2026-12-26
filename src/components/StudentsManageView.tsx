@@ -2,17 +2,23 @@ import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Download,
   Edit3,
   Eye,
   FileSpreadsheet,
   FileText,
+  FolderPlus,
   Layers,
   Phone,
   Plus,
   QrCode,
   Search,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
   Upload,
   UserPlus,
   X,
@@ -21,6 +27,7 @@ import {
   BLUEPRINT_LIMITS,
   ClassroomEntity,
   ExcelImportStudentRow,
+  PdpaConsentRecord,
   STANDARD_GRADE_LEVELS,
   Student,
   StudentPrivateContact,
@@ -39,6 +46,10 @@ interface StudentsManageViewProps {
   classroomEntities: ClassroomEntity[];
   canManageStructure?: boolean;
   scopedClassrooms?: string[];
+  pdpaConsentsByStudent?: Record<string, PdpaConsentRecord>;
+  canManagePdpa?: boolean;
+  onOpenPdpaConsent?: (student: Student) => void;
+  onBulkApproveRoomPdpa?: (classroom: string, roomStudents: Student[]) => Promise<void>;
   onSelectStudent?: (student: Student) => void;
   onCreateStudent: (data: {
     studentCode: string;
@@ -68,6 +79,30 @@ interface StudentsManageViewProps {
     active?: boolean;
   }) => Promise<ClassroomEntity>;
   onToggleClassroom: (classroomId: string, active: boolean) => Promise<void>;
+  onCreateGradeWithRooms: (params: {
+    gradeLevel: string;
+    roomNumbers: string[];
+  }) => Promise<{ created: ClassroomEntity[]; skippedExisting: string[] }>;
+  onEditClassroom: (params: {
+    existingClassroom: ClassroomEntity;
+    nextGradeLevel: string;
+    nextRoomNumber: string;
+    nextActive: boolean;
+  }) => Promise<{ updatedClassroom: ClassroomEntity; updatedStudents: number; updatedRecords: number }>;
+  onDeleteClassroom: (params: {
+    classroom: ClassroomEntity;
+    reassignToClassroom?: string | null;
+  }) => Promise<{ movedStudents: number }>;
+  onRenameGradeLevel: (params: {
+    oldGradeLevel: string;
+    newGradeLevel: string;
+    classroomsInGrade: ClassroomEntity[];
+  }) => Promise<{ renamedRoomsCount: number; updatedStudents: number; updatedRecords: number }>;
+  onDeleteGradeLevel: (params: {
+    gradeLevel: string;
+    classroomsInGrade: ClassroomEntity[];
+    reassignToClassroom?: string | null;
+  }) => Promise<{ deletedRoomsCount: number; movedStudents: number }>;
   onImportExcelStudents: (rows: ExcelImportStudentRow[]) => Promise<{
     createdCount: number;
     updatedCount: number;
@@ -97,18 +132,28 @@ export function StudentsManageView({
   classroomEntities,
   canManageStructure = true,
   scopedClassrooms,
+  pdpaConsentsByStudent,
+  canManagePdpa = false,
+  onOpenPdpaConsent,
+  onBulkApproveRoomPdpa,
   onSelectStudent,
   onCreateStudent,
   onUpdateStudent,
   onFetchPrivateContact,
   onUpsertClassroom,
   onToggleClassroom,
+  onCreateGradeWithRooms,
+  onEditClassroom,
+  onDeleteClassroom,
+  onRenameGradeLevel,
+  onDeleteGradeLevel,
   onImportExcelStudents,
 }: StudentsManageViewProps) {
   const [selectedRoom, setSelectedRoom] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [activePanel, setActivePanel] = useState<'none' | 'student' | 'classrooms' | 'excel'>('none');
   const [showQrCardsModal, setShowQrCardsModal] = useState(false);
+  const [bulkPdpaSaving, setBulkPdpaSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Add/Edit Student State
@@ -125,12 +170,48 @@ export function StudentsManageView({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Classroom Manager State
+  // Grade & Classroom Manager State
+  const [mgrMode, setMgrMode] = useState<'single' | 'grade'>('single');
   const [mgrGrade, setMgrGrade] = useState<string>('ป.4');
   const [mgrCustomGrade, setMgrCustomGrade] = useState('');
   const [mgrRoom, setMgrRoom] = useState<string>('2');
+  const [mgrRoomsBatch, setMgrRoomsBatch] = useState<string>('1, 2');
   const [savingClass, setSavingClass] = useState(false);
   const [classError, setClassError] = useState<string | null>(null);
+  const mgrRoomInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Edit Classroom Modal State
+  const [editingClassroom, setEditingClassroom] = useState<ClassroomEntity | null>(null);
+  const [editClsGrade, setEditClsGrade] = useState<string>('ป.4');
+  const [editClsCustomGrade, setEditClsCustomGrade] = useState<string>('');
+  const [editClsRoom, setEditClsRoom] = useState<string>('1');
+  const [editClsActive, setEditClsActive] = useState<boolean>(true);
+  const [editClsSaving, setEditClsSaving] = useState(false);
+  const [editClsError, setEditClsError] = useState<string | null>(null);
+
+  // Delete Classroom Modal State
+  const [deletingClassroom, setDeletingClassroom] = useState<ClassroomEntity | null>(null);
+  const [deleteClsReassign, setDeleteClsReassign] = useState<string>('');
+  const [deleteClsSaving, setDeleteClsSaving] = useState(false);
+  const [deleteClsError, setDeleteClsError] = useState<string | null>(null);
+
+  // Edit Grade Level Modal State
+  const [editingGrade, setEditingGrade] = useState<{
+    gradeLevel: string;
+    classrooms: ClassroomEntity[];
+  } | null>(null);
+  const [editGradeName, setEditGradeName] = useState('');
+  const [editGradeSaving, setEditGradeSaving] = useState(false);
+  const [editGradeError, setEditGradeError] = useState<string | null>(null);
+
+  // Delete Grade Level Modal State
+  const [deletingGrade, setDeletingGrade] = useState<{
+    gradeLevel: string;
+    classrooms: ClassroomEntity[];
+  } | null>(null);
+  const [deleteGradeReassign, setDeleteGradeReassign] = useState<string>('');
+  const [deleteGradeSaving, setDeleteGradeSaving] = useState(false);
+  const [deleteGradeError, setDeleteGradeError] = useState<string | null>(null);
 
   // Excel Import State
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -174,6 +255,43 @@ export function StudentsManageView({
     }
     return map;
   }, [students]);
+
+  const gradeGroups = useMemo(() => {
+    const map = new Map<string, ClassroomEntity[]>();
+    for (const cls of sortedClassroomEntities) {
+      const list = map.get(cls.gradeLevel) || [];
+      list.push(cls);
+      map.set(cls.gradeLevel, list);
+    }
+    return Array.from(map.entries()).map(([grade, rooms]) => {
+      const activeCount = rooms.filter((r) => r.active).length;
+      const totalStudents = rooms.reduce(
+        (sum, r) => sum + (studentCountByRoom.get(r.displayName) || 0),
+        0
+      );
+      return {
+        gradeLevel: grade,
+        classrooms: rooms,
+        activeCount,
+        totalStudents,
+      };
+    });
+  }, [sortedClassroomEntities, studentCountByRoom]);
+
+  const unregisteredStudentRooms = useMemo(() => {
+    const configuredSet = new Set(classroomEntities.map((c) => c.displayName));
+    const missing = new Map<string, number>();
+    for (const s of students) {
+      if (!configuredSet.has(s.classroom)) {
+        missing.set(s.classroom, (missing.get(s.classroom) || 0) + 1);
+      }
+    }
+    return Array.from(missing.entries()).map(([displayName, count]) => ({
+      displayName,
+      count,
+      parsed: parseClassroomName(displayName),
+    }));
+  }, [classroomEntities, students]);
 
   const activeSelectedRoom =
     selectedRoom === 'ALL' || dynamicClassrooms.includes(selectedRoom) ? selectedRoom : 'ALL';
@@ -334,15 +452,73 @@ export function StudentsManageView({
     }
   };
 
+  const parsedBatchRooms = useMemo(() => {
+    return Array.from(
+      new Set(
+        mgrRoomsBatch
+          .split(/[,，\s]+/)
+          .map((r) => r.trim())
+          .filter(Boolean)
+      )
+    );
+  }, [mgrRoomsBatch]);
+
   const handleSaveClassroom = async (e: React.FormEvent) => {
     e.preventDefault();
     setClassError(null);
-    if (!effectiveMgrGrade || !mgrRoom.trim()) {
-      setClassError('กรุณาระบุระดับชั้นและห้องให้ครบถ้วน');
+    if (!effectiveMgrGrade) {
+      setClassError('กรุณาระบุชื่อระดับชั้น');
       return;
     }
     if (effectiveMgrGrade.length > BLUEPRINT_LIMITS.MAX_GRADE_LEVEL) {
       setClassError(`ระดับชั้นต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_GRADE_LEVEL} ตัวอักษร`);
+      return;
+    }
+
+    if (mgrMode === 'grade') {
+      if (parsedBatchRooms.length === 0) {
+        setClassError('กรุณาระบุหมายเลขห้องอย่างน้อย 1 ห้อง (คั่นด้วยจุลภาค เช่น 1, 2, 3)');
+        return;
+      }
+      for (const rm of parsedBatchRooms) {
+        if (rm.length > BLUEPRINT_LIMITS.MAX_ROOM_NUMBER) {
+          setClassError(`ห้อง "${rm}" ต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_ROOM_NUMBER} ตัวอักษร`);
+          return;
+        }
+        if (`${effectiveMgrGrade}/${rm}`.length > BLUEPRINT_LIMITS.MAX_ROOM) {
+          setClassError(`ชื่อห้องเรียน "${effectiveMgrGrade}/${rm}" ต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_ROOM} ตัวอักษร`);
+          return;
+        }
+      }
+
+      setSavingClass(true);
+      try {
+        const res = await onCreateGradeWithRooms({
+          gradeLevel: effectiveMgrGrade,
+          roomNumbers: parsedBatchRooms,
+        });
+        if (res.created.length === 0 && res.skippedExisting.length > 0) {
+          setClassError(`ห้องเรียนทั้งหมดที่ระบุ (${res.skippedExisting.join(', ')}) มีอยู่ในระบบแล้ว`);
+        } else {
+          setBanner({
+            type: 'success',
+            text: `สร้างระดับชั้น "${effectiveMgrGrade}" สำเร็จ (${res.created.map((c) => c.displayName).join(', ')})${
+              res.skippedExisting.length > 0 ? ` · ข้ามห้องที่มีอยู่แล้ว ${res.skippedExisting.length} ห้อง` : ''
+            }`,
+          });
+          setMgrCustomGrade('');
+          setMgrRoomsBatch('1, 2');
+        }
+      } catch (err) {
+        setClassError(err instanceof Error ? err.message : 'ไม่สามารถสร้างระดับชั้นและห้องเรียนได้');
+      } finally {
+        setSavingClass(false);
+      }
+      return;
+    }
+
+    if (!mgrRoom.trim()) {
+      setClassError('กรุณาระบุระดับชั้นและห้องให้ครบถ้วน');
       return;
     }
     if (mgrRoom.trim().length > BLUEPRINT_LIMITS.MAX_ROOM_NUMBER) {
@@ -370,6 +546,203 @@ export function StudentsManageView({
       setClassError(err instanceof Error ? err.message : 'ไม่สามารถบันทึกห้องเรียนได้');
     } finally {
       setSavingClass(false);
+    }
+  };
+
+  const openEditClassroomModal = (cls: ClassroomEntity) => {
+    setEditClsError(null);
+    setEditingClassroom(cls);
+    if (allGradeOptions.includes(cls.gradeLevel)) {
+      setEditClsGrade(cls.gradeLevel);
+      setEditClsCustomGrade('');
+    } else {
+      setEditClsGrade('__custom__');
+      setEditClsCustomGrade(cls.gradeLevel);
+    }
+    setEditClsRoom(cls.roomNumber);
+    setEditClsActive(cls.active);
+  };
+
+  const handleConfirmEditClassroom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingClassroom) return;
+    setEditClsError(null);
+    const targetGrade = editClsGrade === '__custom__' ? editClsCustomGrade.trim() : editClsGrade.trim();
+    const targetRoom = editClsRoom.trim();
+    if (!targetGrade || !targetRoom) {
+      setEditClsError('กรุณาระบุระดับชั้นและหมายเลขห้องให้ครบถ้วน');
+      return;
+    }
+    if (targetGrade.length > BLUEPRINT_LIMITS.MAX_GRADE_LEVEL) {
+      setEditClsError(`ชื่อระดับชั้นต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_GRADE_LEVEL} ตัวอักษร`);
+      return;
+    }
+    if (targetRoom.length > BLUEPRINT_LIMITS.MAX_ROOM_NUMBER) {
+      setEditClsError(`หมายเลขห้องต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_ROOM_NUMBER} ตัวอักษร`);
+      return;
+    }
+    if (`${targetGrade}/${targetRoom}`.length > BLUEPRINT_LIMITS.MAX_ROOM) {
+      setEditClsError(`ชื่อห้องเรียนรวมต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_ROOM} ตัวอักษร`);
+      return;
+    }
+
+    setEditClsSaving(true);
+    try {
+      const res = await onEditClassroom({
+        existingClassroom: editingClassroom,
+        nextGradeLevel: targetGrade,
+        nextRoomNumber: targetRoom,
+        nextActive: editClsActive,
+      });
+      setBanner({
+        type: 'success',
+        text:
+          editingClassroom.displayName !== res.updatedClassroom.displayName
+            ? `เปลี่ยนห้อง ${editingClassroom.displayName} เป็น ${res.updatedClassroom.displayName} เรียบร้อยแล้ว (อัปเดตนักเรียน ${res.updatedStudents} คน)`
+            : `อัปเดตสถานะห้อง ${res.updatedClassroom.displayName} เรียบร้อยแล้ว`,
+      });
+      setEditingClassroom(null);
+    } catch (err) {
+      setEditClsError(err instanceof Error ? err.message : 'ไม่สามารถแก้ไขห้องเรียนได้');
+    } finally {
+      setEditClsSaving(false);
+    }
+  };
+
+  const openDeleteClassroomModal = (cls: ClassroomEntity) => {
+    setDeleteClsError(null);
+    setDeletingClassroom(cls);
+    const fallbackTarget =
+      sortedClassroomEntities.find((c) => c.displayName !== cls.displayName && c.active)?.displayName ||
+      sortedClassroomEntities.find((c) => c.displayName !== cls.displayName)?.displayName ||
+      '';
+    setDeleteClsReassign(fallbackTarget);
+  };
+
+  const handleConfirmDeleteClassroom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletingClassroom) return;
+    setDeleteClsError(null);
+    const stuCount = studentCountByRoom.get(deletingClassroom.displayName) || 0;
+    if (stuCount > 0 && (!deleteClsReassign || deleteClsReassign === deletingClassroom.displayName)) {
+      setDeleteClsError('กรุณาเลือกห้องเรียนปลายทางสำหรับย้ายนักเรียนก่อนลบห้อง');
+      return;
+    }
+
+    setDeleteClsSaving(true);
+    try {
+      const res = await onDeleteClassroom({
+        classroom: deletingClassroom,
+        reassignToClassroom: stuCount > 0 ? deleteClsReassign : null,
+      });
+      setBanner({
+        type: 'success',
+        text:
+          res.movedStudents > 0
+            ? `ลบห้องเรียน ${deletingClassroom.displayName} และย้ายนักเรียน ${res.movedStudents} คนไปห้อง ${deleteClsReassign} เรียบร้อยแล้ว`
+            : `ลบห้องเรียน ${deletingClassroom.displayName} ออกจากระบบเรียบร้อยแล้ว`,
+      });
+      if (activeSelectedRoom === deletingClassroom.displayName) {
+        setSelectedRoom('ALL');
+      }
+      setDeletingClassroom(null);
+    } catch (err) {
+      setDeleteClsError(err instanceof Error ? err.message : 'ไม่สามารถลบห้องเรียนได้');
+    } finally {
+      setDeleteClsSaving(false);
+    }
+  };
+
+  const openEditGradeModal = (grade: string, rooms: ClassroomEntity[]) => {
+    setEditGradeError(null);
+    setEditingGrade({ gradeLevel: grade, classrooms: rooms });
+    setEditGradeName(grade);
+  };
+
+  const handleConfirmEditGrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingGrade) return;
+    setEditGradeError(null);
+    const nextName = editGradeName.trim();
+    if (!nextName) {
+      setEditGradeError('กรุณาระบุชื่อระดับชั้นใหม่');
+      return;
+    }
+    if (nextName.length > BLUEPRINT_LIMITS.MAX_GRADE_LEVEL) {
+      setEditGradeError(`ชื่อระดับชั้นต้องไม่เกิน ${BLUEPRINT_LIMITS.MAX_GRADE_LEVEL} ตัวอักษร`);
+      return;
+    }
+    if (nextName === editingGrade.gradeLevel) {
+      setEditGradeError('ชื่อระดับชั้นใหม่ต้องแตกต่างจากชื่อเดิม');
+      return;
+    }
+
+    setEditGradeSaving(true);
+    try {
+      const res = await onRenameGradeLevel({
+        oldGradeLevel: editingGrade.gradeLevel,
+        newGradeLevel: nextName,
+        classroomsInGrade: editingGrade.classrooms,
+      });
+      setBanner({
+        type: 'success',
+        text: `เปลี่ยนชื่อระดับชั้น "${editingGrade.gradeLevel}" เป็น "${nextName}" เรียบร้อยแล้ว (${res.renamedRoomsCount} ห้อง, นักเรียน ${res.updatedStudents} คน)`,
+      });
+      setEditingGrade(null);
+    } catch (err) {
+      setEditGradeError(err instanceof Error ? err.message : 'ไม่สามารถแก้ไขชื่อระดับชั้นได้');
+    } finally {
+      setEditGradeSaving(false);
+    }
+  };
+
+  const openDeleteGradeModal = (grade: string, rooms: ClassroomEntity[]) => {
+    setDeleteGradeError(null);
+    setDeletingGrade({ gradeLevel: grade, classrooms: rooms });
+    const roomSet = new Set(rooms.map((r) => r.displayName));
+    const fallbackTarget =
+      sortedClassroomEntities.find((c) => !roomSet.has(c.displayName) && c.active)?.displayName ||
+      sortedClassroomEntities.find((c) => !roomSet.has(c.displayName))?.displayName ||
+      '';
+    setDeleteGradeReassign(fallbackTarget);
+  };
+
+  const handleConfirmDeleteGrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletingGrade) return;
+    setDeleteGradeError(null);
+    const roomSet = new Set(deletingGrade.classrooms.map((c) => c.displayName));
+    const totalStudents = deletingGrade.classrooms.reduce(
+      (sum, c) => sum + (studentCountByRoom.get(c.displayName) || 0),
+      0
+    );
+    if (totalStudents > 0 && (!deleteGradeReassign || roomSet.has(deleteGradeReassign))) {
+      setDeleteGradeError('กรุณาเลือกห้องปลายทาง (นอกระดับชั้นนี้) เพื่อย้ายนักเรียนก่อนลบ');
+      return;
+    }
+
+    setDeleteGradeSaving(true);
+    try {
+      const res = await onDeleteGradeLevel({
+        gradeLevel: deletingGrade.gradeLevel,
+        classroomsInGrade: deletingGrade.classrooms,
+        reassignToClassroom: totalStudents > 0 ? deleteGradeReassign : null,
+      });
+      setBanner({
+        type: 'success',
+        text:
+          res.movedStudents > 0
+            ? `ลบระดับชั้น ${deletingGrade.gradeLevel} (${res.deletedRoomsCount} ห้อง) และย้ายนักเรียน ${res.movedStudents} คนไปห้อง ${deleteGradeReassign} เรียบร้อยแล้ว`
+            : `ลบระดับชั้น ${deletingGrade.gradeLevel} (${res.deletedRoomsCount} ห้อง) เรียบร้อยแล้ว`,
+      });
+      if (activeSelectedRoom !== 'ALL' && roomSet.has(activeSelectedRoom)) {
+        setSelectedRoom('ALL');
+      }
+      setDeletingGrade(null);
+    } catch (err) {
+      setDeleteGradeError(err instanceof Error ? err.message : 'ไม่สามารถลบระดับชั้นได้');
+    } finally {
+      setDeleteGradeSaving(false);
     }
   };
 
@@ -709,7 +1082,7 @@ export function StudentsManageView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
           {canManageStructure && (
             <>
               <button
@@ -771,10 +1144,10 @@ export function StudentsManageView({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-slate-900">
-                จัดการระดับชั้นและห้องเรียน
+                จัดการระดับชั้นและห้องเรียน (เพิ่ม · แก้ไข · ลบ)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                กำหนดระดับชั้น (เช่น อ.1–อ.3, ป.1–ป.6, ม.1–ม.6 หรือกำหนดเอง) คู่กับหมายเลขห้อง เพื่อใช้งานในหน้าเช็คชื่อและทะเบียนนักเรียน
+                เพิ่มระดับชั้นใหม่ แก้ไขชื่อระดับชั้น/หมายเลขห้อง หรือลบห้องเรียนพร้อมย้ายรายชื่อนักเรียนและเชื่อมโยงข้อมูลทุกส่วนให้อัตโนมัติ
               </p>
             </div>
             <button
@@ -787,12 +1160,52 @@ export function StudentsManageView({
             </button>
           </div>
 
+          {/* Mode Switcher & Add Form */}
           <form onSubmit={handleSaveClassroom} className="space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassError(null);
+                    setMgrMode('single');
+                  }}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    mgrMode === 'single'
+                      ? 'bg-[#0F3D5E] text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  เพิ่มห้องเรียนเดี่ยว
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassError(null);
+                    setMgrMode('grade');
+                  }}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    mgrMode === 'grade'
+                      ? 'bg-[#0F3D5E] text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  เพิ่มระดับชั้นใหม่ / หลายห้อง
+                </button>
+              </div>
+              <span className="text-xs text-slate-500">
+                รวม {gradeGroups.length} ระดับชั้น · {sortedClassroomEntities.length} ห้องเรียน
+              </span>
+            </div>
+
             {classError && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
                 {classError}
               </div>
             )}
+
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">ระดับชั้น</label>
@@ -806,14 +1219,14 @@ export function StudentsManageView({
                       {g}
                     </option>
                   ))}
-                  <option value="__custom__">กำหนดระดับชั้นเอง...</option>
+                  <option value="__custom__">กำหนดชื่อระดับชั้นเอง...</option>
                 </select>
               </div>
 
               {mgrGrade === '__custom__' && (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ระบุชื่อระดับชั้น (เช่น ปวช.1)
+                    ระบุชื่อระดับชั้น (เช่น ปวช.1, EP.1)
                   </label>
                   <input
                     required
@@ -826,19 +1239,35 @@ export function StudentsManageView({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  ห้อง (เช่น 1, 2, พิเศษ)
-                </label>
-                <input
-                  required
-                  value={mgrRoom}
-                  maxLength={BLUEPRINT_LIMITS.MAX_ROOM_NUMBER}
-                  onChange={(e) => setMgrRoom(e.target.value)}
-                  placeholder="1"
-                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
+              {mgrMode === 'single' ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ห้อง (เช่น 1, 2, พิเศษ)
+                  </label>
+                  <input
+                    ref={mgrRoomInputRef}
+                    required
+                    value={mgrRoom}
+                    maxLength={BLUEPRINT_LIMITS.MAX_ROOM_NUMBER}
+                    onChange={(e) => setMgrRoom(e.target.value)}
+                    placeholder="1"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+              ) : (
+                <div className={mgrGrade === '__custom__' ? '' : 'lg:col-span-2'}>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    รายการห้องที่จะสร้าง (คั่นด้วย , หรือเว้นวรรค)
+                  </label>
+                  <input
+                    required
+                    value={mgrRoomsBatch}
+                    onChange={(e) => setMgrRoomsBatch(e.target.value)}
+                    placeholder="เช่น 1, 2, 3 หรือ 1, พิเศษ"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+              )}
 
               <div>
                 <button
@@ -846,56 +1275,209 @@ export function StudentsManageView({
                   disabled={savingClass}
                   className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
+                  {mgrMode === 'grade' ? <FolderPlus className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                   {savingClass
                     ? 'กำลังบันทึก...'
-                    : `เพิ่มห้อง ${effectiveMgrClassroom || ''}`}
+                    : mgrMode === 'grade'
+                      ? `สร้าง ${parsedBatchRooms.length} ห้อง`
+                      : `เพิ่มห้อง ${effectiveMgrClassroom || ''}`}
                 </button>
               </div>
             </div>
+
+            {mgrMode === 'grade' && effectiveMgrGrade && parsedBatchRooms.length > 0 && (
+              <div className="pt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                <span>ตัวอย่างห้องที่จะสร้าง:</span>
+                {parsedBatchRooms.map((rm) => (
+                  <span
+                    key={rm}
+                    className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium text-slate-800"
+                  >
+                    {effectiveMgrGrade}/{rm}
+                  </span>
+                ))}
+              </div>
+            )}
           </form>
 
-          {/* Existing Classrooms List */}
-          <div>
-            <p className="text-xs font-medium text-slate-600 mb-2.5">
-              ห้องเรียนทั้งหมดในระบบ ({sortedClassroomEntities.length} ห้อง)
-            </p>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {sortedClassroomEntities.map((cls) => {
-                const count = studentCountByRoom.get(cls.displayName) || 0;
-                return (
-                  <div
-                    key={cls.id}
-                    className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
-                      cls.active
-                        ? 'bg-white border-slate-200'
-                        : 'bg-slate-50 border-slate-200 opacity-70'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">
-                        {cls.displayName}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        ระดับชั้น {cls.gradeLevel} · ห้อง {cls.roomNumber} ·{' '}
-                        <span className="font-mono tabular-nums">{count}</span> คน
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onToggleClassroom(cls.id, !cls.active)}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-medium shrink-0 cursor-pointer ${
-                        cls.active
-                          ? 'border-slate-200 text-slate-600 hover:bg-slate-100'
-                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                      }`}
-                    >
-                      {cls.active ? 'ปิดใช้งาน' : 'เปิดใช้งาน'}
-                    </button>
-                  </div>
-                );
-              })}
+          {/* Unregistered rooms from student roster */}
+          {unregisteredStudentRooms.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-amber-900">
+                <p className="font-semibold">
+                  พบห้องเรียนในรายชื่อนักเรียนที่ยังไม่ได้ลงทะเบียนโครงสร้าง ({unregisteredStudentRooms.length} ห้อง)
+                </p>
+                <p className="mt-0.5 text-amber-800">
+                  {unregisteredStudentRooms.map((r) => `${r.displayName} (${r.count} คน)`).join(', ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingClass}
+                onClick={async () => {
+                  setSavingClass(true);
+                  try {
+                    for (const r of unregisteredStudentRooms) {
+                      await onUpsertClassroom({
+                        gradeLevel: r.parsed.gradeLevel,
+                        roomNumber: r.parsed.roomNumber,
+                        active: true,
+                      });
+                    }
+                    setBanner({
+                      type: 'success',
+                      text: `ลงทะเบียนห้องเรียนจากรายชื่อนักเรียนครบ ${unregisteredStudentRooms.length} ห้องแล้ว`,
+                    });
+                  } catch (err) {
+                    setClassError(err instanceof Error ? err.message : 'ไม่สามารถลงทะเบียนห้องได้');
+                  } finally {
+                    setSavingClass(false);
+                  }
+                }}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium shrink-0 cursor-pointer"
+              >
+                เพิ่มห้องทั้งหมดเข้าระบบ
+              </button>
             </div>
+          )}
+
+          {/* Grouped Grade Levels & Classrooms */}
+          <div className="space-y-3">
+            {gradeGroups.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+                ยังไม่มีระดับชั้นหรือห้องเรียนในระบบ กรุณาเพิ่มระดับชั้นและห้องเรียนด้านบน
+              </div>
+            ) : (
+              gradeGroups.map((group) => (
+                <div
+                  key={group.gradeLevel}
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden"
+                >
+                  {/* Grade Level Header */}
+                  <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="px-2.5 py-1 rounded-lg bg-[#0F3D5E]/10 text-[#0F3D5E] text-sm font-bold">
+                        {group.gradeLevel}
+                      </span>
+                      <div className="text-xs text-slate-600">
+                        <span className="font-medium text-slate-900">ระดับชั้น {group.gradeLevel}</span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="font-mono tabular-nums">{group.classrooms.length}</span> ห้อง
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        นักเรียน <span className="font-mono tabular-nums font-medium text-slate-800">{group.totalStudents}</span> คน
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMgrMode('single');
+                          if (allGradeOptions.includes(group.gradeLevel)) {
+                            setMgrGrade(group.gradeLevel);
+                            setMgrCustomGrade('');
+                          } else {
+                            setMgrGrade('__custom__');
+                            setMgrCustomGrade(group.gradeLevel);
+                          }
+                          setMgrRoom(String(group.classrooms.length + 1));
+                          setTimeout(() => mgrRoomInputRef.current?.focus(), 50);
+                        }}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        เพิ่มห้อง
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditGradeModal(group.gradeLevel, group.classrooms)}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        แก้ไขระดับชั้น
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDeleteGradeModal(group.gradeLevel, group.classrooms)}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        ลบระดับชั้น
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Rooms Grid inside Grade */}
+                  <div className="p-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {group.classrooms.map((cls) => {
+                      const count = studentCountByRoom.get(cls.displayName) || 0;
+                      return (
+                        <div
+                          key={cls.id}
+                          className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                            cls.active
+                              ? 'bg-white border-slate-200'
+                              : 'bg-slate-100/80 border-slate-200 opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-slate-900 truncate">
+                                {cls.displayName}
+                              </p>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                ห้อง {cls.roomNumber} · นักเรียน{' '}
+                                <span className="font-mono tabular-nums font-medium text-slate-700">{count}</span> คน
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-medium shrink-0 ${
+                                cls.active
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {cls.active ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => openEditClassroomModal(cls)}
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              แก้ไข
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onToggleClassroom(cls.id, !cls.active)}
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
+                                cls.active
+                                  ? 'border-slate-200 text-slate-600 hover:bg-slate-100'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              }`}
+                            >
+                              {cls.active ? 'ปิดใช้งาน' : 'เปิดใช้งาน'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDeleteClassroomModal(cls)}
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
+                              aria-label={`ลบห้องเรียน ${cls.displayName}`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              ลบ
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
@@ -1313,15 +1895,48 @@ export function StudentsManageView({
           })}
         </div>
 
-        <div className="relative w-full lg:w-64 shrink-0">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="ค้นหารหัส ชื่อ ระดับชั้น..."
-            className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-sm"
-          />
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+          {activeSelectedRoom !== 'ALL' && canManagePdpa && onBulkApproveRoomPdpa && filtered.length > 0 && (
+            <button
+              type="button"
+              disabled={bulkPdpaSaving}
+              onClick={async () => {
+                setBulkPdpaSaving(true);
+                setBanner(null);
+                try {
+                  const roomStudents = students.filter(
+                    (s) => s.active && s.classroom === activeSelectedRoom
+                  );
+                  await onBulkApproveRoomPdpa(activeSelectedRoom, roomStudents);
+                  setBanner({
+                    type: 'success',
+                    text: `บันทึกความยินยอม PDPA ทั้งห้อง ${activeSelectedRoom} (${roomStudents.length} คน) เรียบร้อยแล้ว`,
+                  });
+                } catch (err) {
+                  setBanner({
+                    type: 'error',
+                    text: err instanceof Error ? err.message : 'ไม่สามารถบันทึก PDPA แบบกลุ่มได้',
+                  });
+                } finally {
+                  setBulkPdpaSaving(false);
+                }
+              }}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>{bulkPdpaSaving ? 'กำลังบันทึก...' : `อนุมัติ PDPA ทั้งห้อง ${activeSelectedRoom}`}</span>
+            </button>
+          )}
+          <div className="relative flex-1 lg:w-64 shrink-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="ค้นหารหัส ชื่อ ระดับชั้น..."
+              className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+            />
+          </div>
         </div>
       </div>
 
@@ -1337,13 +1952,14 @@ export function StudentsManageView({
                 <th className="text-right font-medium px-3 py-3">เลขที่</th>
                 <th className="text-left font-medium px-3 py-3">ผู้ปกครอง</th>
                 <th className="text-left font-medium px-3 py-3">สถานะ</th>
+                <th className="text-left font-medium px-3 py-3">PDPA</th>
                 <th className="text-right font-medium px-5 py-3">จัดการ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="px-5 py-10 text-center text-sm text-slate-500">
                     ไม่พบรายชื่อนักเรียนในห้องเรียนหรือเงื่อนไขที่เลือก
                   </td>
                 </tr>
@@ -1374,6 +1990,48 @@ export function StudentsManageView({
                         >
                           {stu.active ? 'กำลังศึกษา' : 'พักสถานะ'}
                         </span>
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        {(() => {
+                          const consent = pdpaConsentsByStudent?.[stu.id];
+                          const status = consent?.consentStatus || 'pending';
+                          const badgeCls =
+                            status === 'consented'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              : status === 'declined'
+                                ? 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100';
+                          const label =
+                            status === 'consented'
+                              ? 'ยินยอม'
+                              : status === 'declined'
+                                ? 'ไม่ยินยอม'
+                                : 'รอเอกสาร';
+                          if (canManagePdpa && onOpenPdpaConsent) {
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPdpaConsent(stu)}
+                                className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${badgeCls}`}
+                                title="คลิกเพื่อแก้ไขความยินยอม PDPA ผู้ปกครอง"
+                              >
+                                {status === 'declined' ? (
+                                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                                ) : (
+                                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                <span>{label}</span>
+                              </button>
+                            );
+                          }
+                          return (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 ${badgeCls}`}
+                            >
+                              {label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-3 text-right space-x-1.5 whitespace-nowrap">
                         {onSelectStudent && (
@@ -1478,6 +2136,440 @@ export function StudentsManageView({
           classrooms={dynamicClassrooms}
           onClose={() => setShowQrCardsModal(false)}
         />
+      )}
+
+      {/* Edit Classroom Modal */}
+      {editingClassroom && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmEditClassroom}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  แก้ไขห้องเรียน {editingClassroom.displayName}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  นักเรียนในห้องนี้: {studentCountByRoom.get(editingClassroom.displayName) || 0} คน
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingClassroom(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editClsError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {editClsError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">ระดับชั้น</label>
+                <select
+                  value={editClsGrade}
+                  onChange={(e) => setEditClsGrade(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                >
+                  {allGradeOptions.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                  <option value="__custom__">กำหนดชื่อระดับชั้นเอง...</option>
+                </select>
+              </div>
+
+              {editClsGrade === '__custom__' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ระบุชื่อระดับชั้น
+                  </label>
+                  <input
+                    required
+                    value={editClsCustomGrade}
+                    maxLength={BLUEPRINT_LIMITS.MAX_GRADE_LEVEL}
+                    onChange={(e) => setEditClsCustomGrade(e.target.value)}
+                    placeholder="เช่น ปวช.1"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">หมายเลขห้อง</label>
+                <input
+                  required
+                  value={editClsRoom}
+                  maxLength={BLUEPRINT_LIMITS.MAX_ROOM_NUMBER}
+                  onChange={(e) => setEditClsRoom(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 text-sm text-slate-700 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editClsActive}
+                  onChange={(e) => setEditClsActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#0F3D5E]"
+                />
+                เปิดใช้งานห้องเรียนนี้ในระบบ
+              </label>
+            </div>
+
+            {(() => {
+              const targetGrade =
+                editClsGrade === '__custom__' ? editClsCustomGrade.trim() : editClsGrade.trim();
+              const nextName = targetGrade && editClsRoom.trim() ? `${targetGrade}/${editClsRoom.trim()}` : '';
+              const stuCount = studentCountByRoom.get(editingClassroom.displayName) || 0;
+              if (nextName && nextName !== editingClassroom.displayName) {
+                return (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900 flex items-start gap-2">
+                    <ArrowRight className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      เปลี่ยนชื่อจาก <strong>{editingClassroom.displayName}</strong> เป็น{' '}
+                      <strong>{nextName}</strong> ระบบจะย้ายนักเรียน ({stuCount} คน) ประวัติเช็คชื่อ พฤติกรรม ตารางสอน และ PDPA ให้อัตโนมัติ
+                    </span>
+                  </div>
+                );
+              }
+              return null;
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingClassroom(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={editClsSaving}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                {editClsSaving ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Classroom Modal */}
+      {deletingClassroom && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmDeleteClassroom}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    ลบห้องเรียน {deletingClassroom.displayName}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    ระดับชั้น {deletingClassroom.gradeLevel} · ห้อง {deletingClassroom.roomNumber}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingClassroom(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {deleteClsError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {deleteClsError}
+              </div>
+            )}
+
+            {(() => {
+              const stuCount = studentCountByRoom.get(deletingClassroom.displayName) || 0;
+              const otherRooms = sortedClassroomEntities.filter(
+                (c) => c.displayName !== deletingClassroom.displayName
+              );
+              if (stuCount === 0) {
+                return (
+                  <p className="text-sm text-slate-700">
+                    ห้องเรียนนี้ไม่มีรายชื่อนักเรียน ยืนยันการลบห้อง{' '}
+                    <strong>{deletingClassroom.displayName}</strong> ออกจากระบบใช่หรือไม่?
+                  </p>
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    พบนักเรียนในห้องนี้ <strong>{stuCount} คน</strong> กรุณาเลือกห้องเรียนปลายทางสำหรับย้ายนักเรียนก่อนลบห้อง
+                  </div>
+                  {otherRooms.length === 0 ? (
+                    <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                      ยังไม่มีห้องเรียนปลายทางอื่นในระบบ กรุณาเพิ่มห้องเรียนใหม่อย่างน้อย 1 ห้องก่อนย้ายนักเรียนและลบห้องนี้
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        ย้ายนักเรียนทั้งหมดไปที่ห้อง
+                      </label>
+                      <select
+                        required
+                        value={deleteClsReassign}
+                        onChange={(e) => setDeleteClsReassign(e.target.value)}
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                      >
+                        <option value="">-- เลือกห้องเรียนปลายทาง --</option>
+                        {otherRooms.map((r) => (
+                          <option key={r.id} value={r.displayName}>
+                            {r.displayName} ({studentCountByRoom.get(r.displayName) || 0} คน)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingClassroom(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={deleteClsSaving}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                {deleteClsSaving ? 'กำลังลบ...' : 'ยืนยันลบห้องเรียน'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Grade Level Modal */}
+      {editingGrade && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmEditGrade}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  แก้ไขชื่อระดับชั้น "{editingGrade.gradeLevel}"
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  มีผลกับทุกห้องเรียนในระดับชั้นนี้ ({editingGrade.classrooms.length} ห้อง)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingGrade(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editGradeError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {editGradeError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                ชื่อระดับชั้นใหม่ (เช่น ป.4, ม.1 พิเศษ, ปวช.1)
+              </label>
+              <input
+                required
+                value={editGradeName}
+                maxLength={BLUEPRINT_LIMITS.MAX_GRADE_LEVEL}
+                onChange={(e) => setEditGradeName(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+
+            {editGradeName.trim() && editGradeName.trim() !== editingGrade.gradeLevel && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900 space-y-1">
+                <p className="font-semibold">ตัวอย่างห้องที่จะเปลี่ยนชื่ออัตโนมัติ:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {editingGrade.classrooms.map((c) => (
+                    <span
+                      key={c.id}
+                      className="px-2 py-0.5 rounded bg-white border border-sky-200 font-medium"
+                    >
+                      {c.displayName} → {editGradeName.trim()}/{c.roomNumber}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingGrade(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={editGradeSaving}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                {editGradeSaving ? 'กำลังบันทึก...' : 'บันทึกชื่อระดับชั้น'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Grade Level Modal */}
+      {deletingGrade && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmDeleteGrade}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    ลบระดับชั้น "{deletingGrade.gradeLevel}"
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    จะลบห้องเรียนทั้งหมดในระดับชั้นนี้ ({deletingGrade.classrooms.length} ห้อง)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingGrade(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {deleteGradeError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {deleteGradeError}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              ห้องเรียนที่จะถูกลบ:{' '}
+              <span className="font-semibold text-slate-900">
+                {deletingGrade.classrooms.map((c) => c.displayName).join(', ')}
+              </span>
+            </div>
+
+            {(() => {
+              const roomSet = new Set(deletingGrade.classrooms.map((c) => c.displayName));
+              const totalStudents = deletingGrade.classrooms.reduce(
+                (sum, c) => sum + (studentCountByRoom.get(c.displayName) || 0),
+                0
+              );
+              const outsideRooms = sortedClassroomEntities.filter((c) => !roomSet.has(c.displayName));
+              if (totalStudents === 0) {
+                return (
+                  <p className="text-sm text-slate-700">
+                    ไม่มีรายชื่อนักเรียนในระดับชั้นนี้ ยืนยันการลบระดับชั้น{' '}
+                    <strong>{deletingGrade.gradeLevel}</strong> ทั้งหมดใช่หรือไม่?
+                  </p>
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    พบนักเรียนในระดับชั้นนี้รวม <strong>{totalStudents} คน</strong> กรุณาเลือกห้องเรียนปลายทางนอกระดับชั้นนี้สำหรับย้ายนักเรียนก่อนลบ
+                  </div>
+                  {outsideRooms.length === 0 ? (
+                    <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                      ยังไม่มีห้องเรียนในระดับชั้นอื่นสำหรับย้ายนักเรียน กรุณาเพิ่มระดับชั้น/ห้องเรียนปลายทางก่อนลบระดับชั้นนี้
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        ย้ายนักเรียนทั้งหมดไปที่ห้อง
+                      </label>
+                      <select
+                        required
+                        value={deleteGradeReassign}
+                        onChange={(e) => setDeleteGradeReassign(e.target.value)}
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                      >
+                        <option value="">-- เลือกห้องเรียนปลายทาง --</option>
+                        {outsideRooms.map((r) => (
+                          <option key={r.id} value={r.displayName}>
+                            {r.displayName} ({studentCountByRoom.get(r.displayName) || 0} คน)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingGrade(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={deleteGradeSaving}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                {deleteGradeSaving ? 'กำลังลบ...' : 'ยืนยันลบระดับชั้น'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

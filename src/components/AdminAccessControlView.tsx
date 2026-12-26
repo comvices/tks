@@ -1,23 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   ArrowUpRight,
   BookOpen,
   Check,
   CheckCircle2,
   Copy,
   Database,
+  Download,
   Edit3,
   Eye,
   EyeOff,
+  FileJson,
   History,
   KeyRound,
+  Lock,
+  LogOut,
   RefreshCw,
   Settings,
   Shield,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Unlock,
+  Upload,
   UserCog,
   UserPlus,
   Users,
@@ -38,9 +45,11 @@ import {
   UserRole,
 } from '../types/attendance';
 import { computeNextGradeLevel } from '../services/attendanceService';
+import { VerifiedBackupPreview } from '../services/backupService';
 import { parseClassroomName } from '../utils/classrooms';
 import { generateStrongStaffPassword } from '../utils/sanitize';
 import { AdminControlGraphic } from './MobileGraphics';
+import { ReauthVerifyModal } from './ReauthVerifyModal';
 
 interface AdminAccessControlViewProps {
   currentUserProfile: UserProfile;
@@ -88,6 +97,7 @@ interface AdminAccessControlViewProps {
   onPromoteStudents?: (params: {
     targetSemesterCode: string;
     graduatingGrades: string[];
+    archiveCurrentSemester?: boolean;
   }) => Promise<{
     promotedCount: number;
     graduatedCount: number;
@@ -102,6 +112,15 @@ interface AdminAccessControlViewProps {
     currentPassword: string;
     newPassword: string;
   }) => Promise<void>;
+  onToggleSemesterArchive?: (semesterCode: string, archive: boolean) => Promise<void>;
+  onRevokeUserSessions?: (targetUser: UserProfile) => Promise<number>;
+  onExportBackupJson?: (includePrivateContacts: boolean) => Promise<{
+    fileName: string;
+    totalDocuments: number;
+    checksumSha256: string;
+  }>;
+  onVerifyBackupFile?: (rawText: string) => Promise<VerifiedBackupPreview>;
+  onRestoreBackup?: (preview: VerifiedBackupPreview) => Promise<{ restoredCount: number }>;
 }
 
 const AUDIT_ACTION_META: Record<AuditActionType, { label: string; badgeClass: string }> = {
@@ -129,9 +148,17 @@ const AUDIT_ACTION_META: Record<AuditActionType, { label: string; badgeClass: st
     label: 'เปลี่ยนภาคเรียน',
     badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-200',
   },
+  semester_archive: {
+    label: 'ปิดล็อก/ปลดล็อกภาคเรียน',
+    badgeClass: 'bg-amber-50 text-amber-900 border-amber-200',
+  },
   classroom_promote: {
     label: 'เลื่อนชั้นเรียน',
     badgeClass: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  },
+  classroom_manage: {
+    label: 'จัดการระดับชั้น & ห้องเรียน',
+    badgeClass: 'bg-sky-50 text-sky-900 border-sky-200',
   },
   seed_cleanup: {
     label: 'ล้างข้อมูลตัวอย่าง',
@@ -152,6 +179,22 @@ const AUDIT_ACTION_META: Record<AuditActionType, { label: string; badgeClass: st
   behavior_record: {
     label: 'บันทึกพฤติกรรม',
     badgeClass: 'bg-amber-50 text-amber-900 border-amber-200',
+  },
+  data_export: {
+    label: 'ส่งออกรายงานข้อมูล',
+    badgeClass: 'bg-cyan-50 text-cyan-900 border-cyan-200',
+  },
+  system_backup: {
+    label: 'สำรอง / กู้คืนข้อมูล',
+    badgeClass: 'bg-slate-100 text-slate-900 border-slate-300',
+  },
+  pdpa_consent: {
+    label: 'ความยินยอม PDPA',
+    badgeClass: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  },
+  security_session: {
+    label: 'เซสชัน & ความปลอดภัย',
+    badgeClass: 'bg-rose-50 text-rose-900 border-rose-200',
   },
 };
 
@@ -200,7 +243,7 @@ const PERMISSION_MATRIX: Array<{
   executive: string;
 }> = [
   {
-    module: 'เช็คชื่อหน้าเสาธง & แจ้งเตือน LINE',
+    module: 'เช็คชื่อหน้าเสาธง & สรุปยอดรายห้อง',
     admin: 'ทุกห้องเรียน (เต็มสิทธิ์)',
     advisor: 'เฉพาะห้องประจำชั้นที่กำหนด (หากไม่กำหนดจะซ่อนเมนู)',
     subject_teacher: 'เฉพาะห้องประจำชั้นที่กำหนด (หากไม่กำหนดจะซ่อนเมนู)',
@@ -217,10 +260,10 @@ const PERMISSION_MATRIX: Array<{
   },
   {
     module: 'ติดตามขาดคาบ / หนีเรียน',
-    admin: 'ทุกห้อง & คัดลอกแจ้งเตือน LINE',
+    admin: 'ทุกห้องเรียน (เต็มสิทธิ์)',
     advisor: 'เฉพาะห้องประจำชั้นที่กำหนด',
     subject_teacher: 'เฉพาะห้องประจำชั้นที่กำหนด (ถ้ามี)',
-    student_affairs: 'ทุกห้อง & คัดลอกแจ้งเตือน LINE',
+    student_affairs: 'ทุกห้องเรียน (เต็มสิทธิ์)',
     executive: 'ดูภาพรวมทั้งโรงเรียน (อ่านอย่างเดียว)',
   },
   {
@@ -284,6 +327,11 @@ export function AdminAccessControlView({
   onPromoteStudents,
   onVerifyStaffCredentials,
   onChangeStaffPassword,
+  onToggleSemesterArchive,
+  onRevokeUserSessions,
+  onExportBackupJson,
+  onVerifyBackupFile,
+  onRestoreBackup,
 }: AdminAccessControlViewProps) {
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -320,7 +368,7 @@ export function AdminAccessControlView({
   const [aligningDb, setAligningDb] = useState(false);
   const [confirmAlignDb, setConfirmAlignDb] = useState(false);
 
-  // School settings state
+  // School settings & Semester Archive state
   const [semCode, setSemCode] = useState(
     schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE
   );
@@ -328,18 +376,47 @@ export function AdminAccessControlView({
     schoolSettings?.executiveLineGroupTitle || 'กลุ่มผู้บริหาร/กิจการนักเรียน'
   );
   const [savingSettings, setSavingSettings] = useState(false);
+  const [archiveTargetSem, setArchiveTargetSem] = useState(
+    schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE
+  );
+  const [togglingArchive, setTogglingArchive] = useState(false);
 
   // Academic rollover & grade promotion state
   const [targetPromoteSem, setTargetPromoteSem] = useState(
     computeSuggestedNextSemester(schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE)
   );
   const [graduatingGrades, setGraduatingGrades] = useState<string[]>(['ม.3', 'ม.6']);
+  const [archiveOnPromote, setArchiveOnPromote] = useState(true);
   const [confirmPromote, setConfirmPromote] = useState(false);
   const [promoting, setPromoting] = useState(false);
 
+  // Full System Backup & Restore state
+  const [backupIncludePii, setBackupIncludePii] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<VerifiedBackupPreview | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [revokingUid, setRevokingUid] = useState<string | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Step-Up Reauthentication prompt state
+  const [reauthRequest, setReauthRequest] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    action: () => Promise<void>;
+  } | null>(null);
+
   // Audit log filter state
   const [auditFilter, setAuditFilter] = useState<
-    'all' | 'attendance_edit' | 'class_attendance_edit' | 'academic_setup' | 'holiday_toggle' | 'role_change' | 'system'
+    | 'all'
+    | 'attendance_edit'
+    | 'class_attendance_edit'
+    | 'academic_setup'
+    | 'holiday_toggle'
+    | 'role_change'
+    | 'pdpa_consent'
+    | 'security_backup'
+    | 'system'
   >('all');
 
   useEffect(() => {
@@ -405,10 +482,20 @@ export function AdminAccessControlView({
 
   const filteredAuditLogs = useMemo(() => {
     if (auditFilter === 'all') return auditLogs;
+    if (auditFilter === 'security_backup') {
+      return auditLogs.filter(
+        (l) =>
+          l.actionType === 'system_backup' ||
+          l.actionType === 'data_export' ||
+          l.actionType === 'security_session' ||
+          l.actionType === 'semester_archive'
+      );
+    }
     if (auditFilter === 'system') {
       return auditLogs.filter(
         (l) =>
           l.actionType === 'semester_change' ||
+          l.actionType === 'semester_archive' ||
           l.actionType === 'classroom_promote' ||
           l.actionType === 'settings_update' ||
           l.actionType === 'seed_cleanup' ||
@@ -691,26 +778,176 @@ export function AdminAccessControlView({
 
   const handleConfirmPromote = async () => {
     if (!onPromoteStudents) return;
-    setPromoting(true);
+    setReauthRequest({
+      title: 'ยืนยันการเลื่อนชั้นเรียนทั้งโรงเรียน',
+      description: `เลื่อนชั้น ${promotionPreview.promoted} คน เข้าสู่ภาคเรียน ${targetPromoteSem.trim()}`,
+      confirmLabel: 'ยืนยันเลื่อนชั้นทันที',
+      action: async () => {
+        setPromoting(true);
+        setBanner(null);
+        try {
+          const res = await onPromoteStudents({
+            targetSemesterCode: targetPromoteSem.trim(),
+            graduatingGrades,
+            archiveCurrentSemester: archiveOnPromote,
+          });
+          setConfirmPromote(false);
+          setBanner({
+            type: 'success',
+            text: `เลื่อนชั้นเรียนเข้าสู่ภาคเรียน ${targetPromoteSem.trim()} สำเร็จ: เลื่อนชั้น ${res.promotedCount} คน, จบการศึกษา ${res.graduatedCount} คน, สร้างห้องเรียนใหม่ ${res.createdClassroomsCount} ห้อง`,
+          });
+        } catch (err) {
+          setBanner({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'ไม่สามารถดำเนินการเลื่อนชั้นเรียนได้',
+          });
+        } finally {
+          setPromoting(false);
+        }
+      },
+    });
+  };
+
+  const handleToggleArchiveRequest = (sem: string, archive: boolean) => {
+    if (!onToggleSemesterArchive) return;
+    const clean = sem.trim();
+    if (!BLUEPRINT_LIMITS.SEMESTER_PATTERN.test(clean)) {
+      setBanner({ type: 'error', text: 'รูปแบบภาคเรียนไม่ถูกต้อง (ตัวอย่าง: 2569-1)' });
+      return;
+    }
+    setReauthRequest({
+      title: archive ? `ปิดภาคเรียนและล็อกข้อมูล ${clean}` : `ปลดล็อกสิทธิ์แก้ไขภาคเรียน ${clean}`,
+      description: archive
+        ? 'เมื่อล็อกแล้ว ครูประจำชั้นและครูรายวิชาจะไม่สามารถแก้ไขข้อมูลในภาคเรียนนี้ได้ (ยกเว้น Admin)'
+        : 'เปิดให้สามารถบันทึกหรือแก้ไขข้อมูลย้อนหลังในภาคเรียนนี้ได้อีกครั้ง',
+      confirmLabel: archive ? 'ยืนยันปิดล็อกภาคเรียน' : 'ยืนยันปลดล็อก',
+      action: async () => {
+        setTogglingArchive(true);
+        setBanner(null);
+        try {
+          await onToggleSemesterArchive(clean, archive);
+          setBanner({
+            type: 'success',
+            text: archive
+              ? `ปิดล็อกภาคเรียน ${clean} เป็นโหมดอ่านอย่างเดียวเรียบร้อยแล้ว`
+              : `ปลดล็อกภาคเรียน ${clean} เรียบร้อยแล้ว`,
+          });
+        } catch (err) {
+          setBanner({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนสถานะล็อกภาคเรียนได้',
+          });
+        } finally {
+          setTogglingArchive(false);
+        }
+      },
+    });
+  };
+
+  const handleRequestBackupExport = () => {
+    if (!onExportBackupJson) return;
+    setReauthRequest({
+      title: 'ยืนยันการสำรองข้อมูลทั้งระบบ (.json)',
+      description: backupIncludePii
+        ? 'รวมข้อมูลเบอร์ติดต่อผู้ปกครอง (PII) — โปรดเก็บรักษาไฟล์ในพื้นที่ปลอดภัยตาม PDPA'
+        : 'สำรองโครงสร้าง ตารางสอน รายชื่อ สถิติการมาเรียน และพฤติกรรม (ไม่รวมเบอร์ติดต่อ PII)',
+      confirmLabel: 'ดาวน์โหลดไฟล์สำรอง SHA-256',
+      action: async () => {
+        setExportingBackup(true);
+        setBanner(null);
+        try {
+          const res = await onExportBackupJson(backupIncludePii);
+          setBanner({
+            type: 'success',
+            text: `ส่งออกไฟล์สำรอง "${res.fileName}" สำเร็จ (${res.totalDocuments} เอกสาร · SHA-256 ${res.checksumSha256.slice(0, 10)}...)`,
+          });
+        } catch (err) {
+          setBanner({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'ไม่สามารถสำรองข้อมูลได้',
+          });
+        } finally {
+          setExportingBackup(false);
+        }
+      },
+    });
+  };
+
+  const handleSelectRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onVerifyBackupFile) return;
     setBanner(null);
     try {
-      const res = await onPromoteStudents({
-        targetSemesterCode: targetPromoteSem.trim(),
-        graduatingGrades,
-      });
-      setConfirmPromote(false);
+      const rawText = await file.text();
+      const verified = await onVerifyBackupFile(rawText);
+      setRestorePreview(verified);
       setBanner({
         type: 'success',
-        text: `เลื่อนชั้นเรียนเข้าสู่ภาคเรียน ${targetPromoteSem.trim()} สำเร็จ: เลื่อนชั้น ${res.promotedCount} คน, จบการศึกษา ${res.graduatedCount} คน, สร้างห้องเรียนใหม่ ${res.createdClassroomsCount} ห้อง`,
+        text: `ตรวจสอบไฟล์สำรองผ่าน SHA-256 (${verified.totalDocuments} เอกสาร) — กรุณาตรวจสอบสรุปก่อนกดกู้คืน`,
       });
     } catch (err) {
+      setRestorePreview(null);
       setBanner({
         type: 'error',
-        text: err instanceof Error ? err.message : 'ไม่สามารถดำเนินการเลื่อนชั้นเรียนได้',
+        text: err instanceof Error ? err.message : 'ไฟล์สำรองไม่ถูกต้อง',
       });
-    } finally {
-      setPromoting(false);
     }
+  };
+
+  const handleRequestRestoreBackup = () => {
+    if (!onRestoreBackup || !restorePreview) return;
+    setReauthRequest({
+      title: 'ยืนยันการกู้คืนข้อมูลจากไฟล์สำรอง',
+      description: `จะเขียนทับหรือสร้างเอกสารจำนวน ${restorePreview.totalDocuments} รายการจากภาคเรียน ${restorePreview.file.semesterCode || '-'}`,
+      confirmLabel: 'ยืนยันกู้คืนข้อมูลเข้าสู่ระบบ',
+      action: async () => {
+        setRestoringBackup(true);
+        setBanner(null);
+        try {
+          const res = await onRestoreBackup(restorePreview);
+          setRestorePreview(null);
+          setBanner({
+            type: 'success',
+            text: `กู้คืนข้อมูลสำเร็จ ${res.restoredCount} เอกสารเข้าสู่ฐานข้อมูล Firebase เรียบร้อยแล้ว`,
+          });
+        } catch (err) {
+          setBanner({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'กู้คืนข้อมูลไม่สำเร็จ',
+          });
+        } finally {
+          setRestoringBackup(false);
+        }
+      },
+    });
+  };
+
+  const handleRequestRevokeSessions = (target: UserProfile) => {
+    if (!onRevokeUserSessions) return;
+    setReauthRequest({
+      title: `บังคับออกจากระบบทุกเครื่อง: @${target.username}`,
+      description: `ผู้ใช้ "${target.displayName}" ที่ล็อกอินค้างอยู่บนเครื่องอื่นจะถูกดีดออกจากระบบทันที`,
+      confirmLabel: 'ยืนยันรีเซ็ตเซสชัน',
+      action: async () => {
+        setRevokingUid(target.uid);
+        setBanner(null);
+        try {
+          const nextEpoch = await onRevokeUserSessions(target);
+          setBanner({
+            type: 'success',
+            text: `สั่งบังคับออกจากระบบทุกเครื่องของ @${target.username} สำเร็จ (Session Epoch #${nextEpoch})`,
+          });
+        } catch (err) {
+          setBanner({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'ไม่สามารถรีเซ็ตเซสชันได้',
+          });
+        } finally {
+          setRevokingUid(null);
+        }
+      },
+    });
   };
 
   const generateRandomPassword = () => {
@@ -1039,7 +1276,7 @@ export function AdminAccessControlView({
                 <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-sky-900">
-                      1. สิทธิ์ครูประจำชั้น (เช็คชื่อหน้าเสาธง / แจ้งเตือนผู้ปกครองทาง LINE / ติดตามขาดคาบ / PDF สิ้นเดือน) — ไม่จำเป็นต้องเลือกหากสอนเฉพาะรายวิชา
+                      1. สิทธิ์ครูประจำชั้น (เช็คชื่อหน้าเสาธง / ติดตามขาดคาบ / PDF สิ้นเดือน) — ไม่จำเป็นต้องเลือกหากสอนเฉพาะรายวิชา
                     </p>
                     <div className="flex items-center gap-2">
                       {newUserRooms.length > 0 && (
@@ -1292,7 +1529,7 @@ export function AdminAccessControlView({
                 <div className="rounded-xl border border-sky-200 bg-white p-3.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-sky-900">
-                      1. สิทธิ์ครูประจำชั้นของ {editName || `@${editingUser.username}`} (เช็คชื่อหน้าเสาธง / แจ้งเตือนทาง LINE / PDF สิ้นเดือน):
+                      1. สิทธิ์ครูประจำชั้นของ {editName || `@${editingUser.username}`} (เช็คชื่อหน้าเสาธง / ติดตามขาดคาบ / PDF สิ้นเดือน):
                     </p>
                     <div className="flex items-center gap-2">
                       {editRooms.length > 0 && (
@@ -1618,6 +1855,19 @@ export function AdminAccessControlView({
                       กำหนดสิทธิ์ / ขอบเขต
                     </button>
 
+                    {onRevokeUserSessions && u.active && (
+                      <button
+                        type="button"
+                        disabled={revokingUid === u.uid}
+                        onClick={() => handleRequestRevokeSessions(u)}
+                        title="สั่งบังคับออกจากระบบทุกอุปกรณ์ที่ล็อกอินบัญชีนี้"
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-amber-900 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        {revokingUid === u.uid ? 'กำลังตัด...' : 'เตะออกทุกเครื่อง'}
+                      </button>
+                    )}
+
                     {onDeleteUser && !isSelf && !isBootstrap && (
                       !isConfirmingDelete ? (
                         <button
@@ -1787,7 +2037,7 @@ export function AdminAccessControlView({
                   ตั้งค่าภาคเรียนปัจจุบัน และกลุ่มแจ้งเตือน LINE ผู้บริหาร
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  กำหนดภาคเรียนที่ใช้ในเอกสาร ปพ.5 / หนังสือเชิญผู้ปกครอง และชื่อกลุ่ม LINE ผู้บริหารสำหรับคัดลอกสรุปยอดประจำวัน
+                  กำหนดภาคเรียนที่ใช้ในเอกสาร ปพ.5 และชื่อกลุ่ม LINE ผู้บริหารสำหรับคัดลอกสรุปยอดประจำวัน
                 </p>
               </div>
             </div>
@@ -1837,6 +2087,169 @@ export function AdminAccessControlView({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Semester Close / Archive Read-Only Lock Card */}
+      {onToggleSemesterArchive && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0">
+                <Archive className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  ปิดภาคเรียนและล็อกข้อมูลย้อนหลัง (Semester Archive &amp; Lock)
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  ภาคเรียนที่ถูกปิดล็อกจะเข้าสู่โหมดอ่านอย่างเดียวสำหรับครูทุกท่าน (ป้องกันการแก้ไขเช็คชื่อหรือคะแนนพฤติกรรมย้อนหลังหลังส่งเกรด)
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="text"
+              pattern="[0-9]{4}-[12]"
+              value={archiveTargetSem}
+              onChange={(e) => setArchiveTargetSem(e.target.value)}
+              placeholder="2569-1"
+              className="w-36 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-mono text-sm"
+            />
+            {(schoolSettings?.archivedSemesters || []).includes(archiveTargetSem.trim()) ? (
+              <button
+                type="button"
+                disabled={togglingArchive}
+                onClick={() => handleToggleArchiveRequest(archiveTargetSem, false)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Unlock className="w-4 h-4" />
+                ปลดล็อกภาคเรียน {archiveTargetSem}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={togglingArchive}
+                onClick={() => handleToggleArchiveRequest(archiveTargetSem, true)}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Lock className="w-4 h-4" />
+                ปิดล็อกภาคเรียน {archiveTargetSem}
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-medium text-slate-500">ภาคเรียนที่ปิดล็อกแล้ว:</span>
+            {(schoolSettings?.archivedSemesters || []).length === 0 ? (
+              <span className="text-xs text-slate-400">ยังไม่มีภาคเรียนที่ปิดล็อก</span>
+            ) : (
+              (schoolSettings?.archivedSemesters || []).map((sem) => (
+                <button
+                  key={sem}
+                  type="button"
+                  onClick={() => handleToggleArchiveRequest(sem, false)}
+                  title="คลิกเพื่อปลดล็อกภาคเรียนนี้"
+                  className="px-2.5 py-1 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 font-mono text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>{sem}</span>
+                  <span className="text-[10px] underline ml-0.5">ปลดล็อก</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Full System Backup & Verified Restore Card */}
+      {(onExportBackupJson || onRestoreBackup) && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 flex items-center justify-center shrink-0">
+              <FileJson className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">
+                สำรองข้อมูล &amp; กู้คืนระบบเต็มรูปแบบ (SHA-256 Backup &amp; Restore)
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                ส่งออกฐานข้อมูลเป็นไฟล์ JSON พร้อมรหัสตรวจสอบความถูกต้อง SHA-256 ป้องกันไฟล์ถูกแก้ไข และกู้คืนกลับเข้าสู่ฐานข้อมูลได้ทันทีเมื่อจำเป็น (ต้องยืนยันรหัสผ่าน Admin ทุกครั้ง)
+              </p>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            {onExportBackupJson && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <p className="text-xs font-bold text-slate-800">1. ส่งออกไฟล์สำรองระบบ (.json)</p>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={backupIncludePii}
+                    onChange={(e) => setBackupIncludePii(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-[#0F3D5E]"
+                  />
+                  <span>
+                    รวมข้อมูลติดต่อผู้ปกครอง (เบอร์โทร / LINE ID) ในไฟล์สำรอง (ค่าเริ่มต้นปิดไว้ตามหลัก PDPA)
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  disabled={exportingBackup}
+                  onClick={handleRequestBackupExport}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#0F3D5E] hover:bg-[#0b2e47] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  {exportingBackup ? 'กำลังสร้างไฟล์สำรอง...' : 'สำรองข้อมูลทั้งระบบ (.json)'}
+                </button>
+              </div>
+            )}
+
+            {onVerifyBackupFile && onRestoreBackup && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <p className="text-xs font-bold text-slate-800">2. กู้คืนข้อมูลจากไฟล์สำรอง (Dry-Run Verify)</p>
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleSelectRestoreFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={restoringBackup}
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  เลือกไฟล์ .json เพื่อตรวจสอบ SHA-256
+                </button>
+
+                {restorePreview && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 space-y-2 text-xs text-emerald-950">
+                    <p className="font-semibold">
+                      ตรวจสอบผ่านแล้ว: {restorePreview.totalDocuments} เอกสาร (ภาคเรียน{' '}
+                      {restorePreview.file.semesterCode || '-'})
+                    </p>
+                    <p className="text-[11px] font-mono text-emerald-800 truncate">
+                      SHA-256: {restorePreview.file.checksumSha256}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={restoringBackup}
+                      onClick={handleRequestRestoreBackup}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {restoringBackup ? 'กำลังกู้คืน...' : 'ยืนยันกู้คืนข้อมูลทั้งหมด'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Academic Rollover & Auto Grade Promotion */}
@@ -1903,6 +2316,18 @@ export function AdminAccessControlView({
               </div>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={archiveOnPromote}
+              onChange={(e) => setArchiveOnPromote(e.target.checked)}
+              className="w-4 h-4 accent-[#0F3D5E]"
+            />
+            <span>
+              ปิดล็อกภาคเรียนปัจจุบัน ({schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}) อัตโนมัติหลังเลื่อนชั้นเสร็จสิ้น
+            </span>
+          </label>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -1972,7 +2397,7 @@ export function AdminAccessControlView({
                 บันทึกประวัติการดำเนินการสำคัญ (Audit Trail)
               </h3>
               <p className="text-xs text-slate-500">
-                บันทึกอัตโนมัติแบบแก้ไข/ลบไม่ได้ สำหรับการแก้ไขเช็คชื่อ, วันหยุด, ปรับสิทธิ์ และเลื่อนชั้นเรียน ({auditLogs.length} รายการล่าสุด)
+                บันทึกอัตโนมัติแบบแก้ไข/ลบไม่ได้ สำหรับการแก้ไขเช็คชื่อ, ส่งออกข้อมูล, PDPA, สำรองข้อมูล และความปลอดภัย ({auditLogs.length} รายการล่าสุด)
               </p>
             </div>
           </div>
@@ -1986,6 +2411,8 @@ export function AdminAccessControlView({
                 { id: 'academic_setup', label: 'วิชา & ตารางสอน' },
                 { id: 'holiday_toggle', label: 'วันหยุด' },
                 { id: 'role_change', label: 'สิทธิ์ผู้ใช้' },
+                { id: 'pdpa_consent', label: 'PDPA' },
+                { id: 'security_backup', label: 'สำรอง/ส่งออก/ความปลอดภัย' },
                 { id: 'system', label: 'ภาคเรียน/ระบบ' },
               ] as const
             ).map((tab) => (
@@ -2086,6 +2513,20 @@ export function AdminAccessControlView({
           </table>
         </div>
       </div>
+
+      <ReauthVerifyModal
+        open={Boolean(reauthRequest)}
+        title={reauthRequest?.title || ''}
+        description={reauthRequest?.description || ''}
+        confirmLabel={reauthRequest?.confirmLabel}
+        username={currentUserProfile.username}
+        onClose={() => setReauthRequest(null)}
+        onVerified={async () => {
+          if (reauthRequest) {
+            await reauthRequest.action();
+          }
+        }}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   Award,
   BarChart3,
+  BellRing,
   BookOpen,
   Calendar,
   CalendarClock,
@@ -41,6 +42,7 @@ import {
   testFirestoreConnection,
 } from './firebase';
 import {
+  bulkSaveRoomPdpaConsent,
   changeOwnPassword,
   changeStaffPasswordWithCurrent,
   checkBootstrapStatus,
@@ -48,11 +50,15 @@ import {
   cleanupAndAlignDatabase,
   clearSeedSampleData,
   confirmDailySummary,
+  createGradeLevelWithRooms,
   createStudentWithContact,
   createUsernamePasswordUser,
   deleteBehaviorIndicator,
   deleteBehaviorRecord,
+  deleteClassroomAndCleanup,
+  deleteGradeLevelAndClassrooms,
   deleteStaffUserAccount,
+  editClassroomAndCascade,
   ensureDefaultBehaviorIndicatorsIfEmpty,
   ensureDefaultClassroomsIfEmpty,
   ensureUserAndAdmin,
@@ -61,10 +67,14 @@ import {
   importStudentsFromExcel,
   initializeFirstAdminAccount,
   inspectLegacyDatabaseState,
+  logAuditEvent,
   normalizeUserProfile,
   promoteStudentsToNextGrade,
   recordStudentBehaviors,
+  renameGradeLevelAndCascade,
+  revokeUserSessions,
   saveBehaviorBaseScoreSetting,
+  savePdpaConsent,
   saveSchoolSettings,
   saveStudentAttendance,
   seedDefaultBehaviorIndicators,
@@ -74,8 +84,9 @@ import {
   toggleBehaviorIndicatorActive,
   toggleClassroomActive,
   toggleSchoolHoliday,
-  updateStudentInfo,
+  toggleSemesterArchive,
   updateUserRoleAssignment,
+  updateStudentInfo,
   upsertBehaviorIndicator,
   upsertClassroom,
   usernameToAuthEmail,
@@ -84,6 +95,8 @@ import {
 import {
   deleteSubject,
   deleteTimetableSlot,
+  getSlotEnrolledStudents,
+  makeSessionId,
   saveClassPeriodAttendance,
   seedDefaultAcademicStructure,
   sendTruancyLineAlert,
@@ -92,6 +105,30 @@ import {
   upsertSubject,
   upsertTimetableSlot,
 } from './services/classroomAttendanceService';
+import {
+  exportFullSystemBackupJson,
+  exportStatisticalWorkbookExcel,
+  restoreSystemBackup,
+  verifyBackupJsonFile,
+} from './services/backupService';
+import {
+  clearOfflineQueue,
+  enqueueOfflineOperation,
+  isOfflineOrNetworkError,
+  markOfflineOperationFailed,
+  OfflineQueueItem,
+  removeOfflineOperation,
+  subscribeOfflineQueue,
+} from './services/offlineQueueService';
+import {
+  dispatchBrowserNotification,
+  getDefaultNotificationPrefs,
+  getNotificationPrefs,
+  hasSentDailyAlert,
+  markDailyAlertSent,
+  NotificationPrefs,
+  saveNotificationPrefs,
+} from './services/notificationService';
 import {
   AttendanceDay,
   AttendanceRecord,
@@ -105,7 +142,7 @@ import {
   CURRENT_SEMESTER_CODE,
   DEFAULT_BEHAVIOR_BASE_SCORE,
   INITIAL_ADMIN_USERNAME,
-  ParentNotification,
+  PdpaConsentRecord,
   PeriodConfig,
   ROLE_META,
   SCHOOL_ID,
@@ -121,6 +158,7 @@ import {
 } from './types/attendance';
 import { mergeDynamicClassrooms } from './utils/classrooms';
 import { getTodayDateKey } from './utils/thaiDates';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignInScreen } from './components/SignInScreen';
 import { RollCallView } from './components/RollCallView';
@@ -135,6 +173,8 @@ import { BehaviorManageView } from './components/BehaviorManageView';
 import { TeacherStatsView } from './components/TeacherStatsView';
 import { AdminAccessControlView } from './components/AdminAccessControlView';
 import { StudentAttendanceModal } from './components/StudentAttendanceModal';
+import { PdpaConsentModal } from './components/PdpaConsentModal';
+import { SecurityAndAlertsModal } from './components/SecurityAndAlertsModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import {
   MenuDrawerBannerGraphic,
@@ -314,7 +354,6 @@ function AttendanceAppContent() {
   const [classrooms, setClassrooms] = useState<ClassroomEntity[]>([]);
   const [attendanceDays, setAttendanceDays] = useState<AttendanceDay[]>([]);
   const [allRecords, setAllRecords] = useState<AttendanceRecord[]>([]);
-  const [notifications, setNotifications] = useState<ParentNotification[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [bootstrapInitialized, setBootstrapInitialized] = useState(true);
   const [schoolSettings, setSchoolSettings] = useState<SchoolSettings | null>(null);
@@ -326,7 +365,17 @@ function AttendanceAppContent() {
   const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>([]);
   const [classSessions, setClassSessions] = useState<ClassAttendanceSession[]>([]);
   const [classRecords, setClassRecords] = useState<ClassAttendanceRecord[]>([]);
+  const [pdpaConsents, setPdpaConsents] = useState<PdpaConsentRecord[]>([]);
   const [selectedStudentModal, setSelectedStudentModal] = useState<Student | null>(null);
+  const [pdpaModalStudent, setPdpaModalStudent] = useState<Student | null>(null);
+  const [showSecurityAlertsModal, setShowSecurityAlertsModal] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueueItem[]>([]);
+  const [queueSyncing, setQueueSyncing] = useState(false);
+  const syncingQueueRef = useRef(false);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() =>
+    getDefaultNotificationPrefs('advisor')
+  );
+  const isOnline = useOnlineStatus();
   const [showMobileMenuDrawer, setShowMobileMenuDrawer] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [curPw, setCurPw] = useState('');
@@ -465,6 +514,7 @@ function AttendanceAppContent() {
         setUser(null);
         setUserProfile(null);
         setAllUsers([]);
+        setPdpaConsents([]);
         setDbError(null);
         refreshBootstrapStatus();
         setAuthReady(true);
@@ -477,6 +527,14 @@ function AttendanceAppContent() {
         setAuthError(null);
         setDbError(null);
         const profile = await ensureUserAndAdmin(firebaseUser);
+        try {
+          window.localStorage.setItem(
+            `dk_session_epoch_${firebaseUser.uid}`,
+            String(profile.sessionEpoch || 1)
+          );
+        } catch {
+          // Ignore storage errors
+        }
         setBootstrapInitialized(true);
         setBootstrapWarning(null);
         setUser(firebaseUser);
@@ -513,7 +571,7 @@ function AttendanceAppContent() {
   const userActive = Boolean(userProfile?.active);
   const userRole = userProfile?.role ?? null;
 
-  // Real-time listener on own user profile so admin role changes apply live without churning listeners
+  // Real-time listener on own user profile so admin role & sessionEpoch revocations apply live
   useEffect(() => {
     if (!authReady || !userUid) return;
     const unsubSelf = onSnapshot(
@@ -521,6 +579,27 @@ function AttendanceAppContent() {
       (snap) => {
         if (snap.exists()) {
           const nextProfile = normalizeUserProfile(snap.data() as Record<string, unknown>);
+          const remoteEpoch = nextProfile.sessionEpoch || 1;
+          try {
+            const epochKey = `dk_session_epoch_${userUid}`;
+            const rawLocalEpoch = window.localStorage.getItem(epochKey);
+            if (!rawLocalEpoch) {
+              window.localStorage.setItem(epochKey, String(remoteEpoch));
+            } else {
+              const localEpoch = Number(rawLocalEpoch) || 1;
+              if (remoteEpoch > localEpoch) {
+                window.localStorage.removeItem(epochKey);
+                setAuthError(
+                  'เซสชันของคุณถูกสั่งออกจากระบบจากอุปกรณ์อื่นหรือผู้ดูแลระบบ กรุณาเข้าสู่ระบบใหม่อีกครั้ง'
+                );
+                void signOut(auth);
+                return;
+              }
+            }
+          } catch {
+            // Ignore storage errors
+          }
+
           setUserProfile((prev) => {
             if (
               prev &&
@@ -529,6 +608,7 @@ function AttendanceAppContent() {
               prev.displayName === nextProfile.displayName &&
               prev.role === nextProfile.role &&
               prev.active === nextProfile.active &&
+              (prev.sessionEpoch || 1) === (nextProfile.sessionEpoch || 1) &&
               prev.assignedRoom === nextProfile.assignedRoom &&
               prev.assignedRooms.join('|') === nextProfile.assignedRooms.join('|') &&
               prev.assignedSubjects.join('|') === nextProfile.assignedSubjects.join('|')
@@ -553,7 +633,7 @@ function AttendanceAppContent() {
     let loadedCount = 0;
     const markLoaded = () => {
       loadedCount += 1;
-      if (loadedCount >= 5) {
+      if (loadedCount >= 4) {
         setDataLoading(false);
         setDbError(null);
       }
@@ -619,25 +699,6 @@ function AttendanceAppContent() {
         markLoaded();
       },
       (err) => handleListenerError(err, OperationType.LIST, 'attendanceRecords')
-    );
-
-    const notifsQ = query(
-      collection(db, 'parentNotifications'),
-      where('schoolId', '==', SCHOOL_ID),
-      limit(1000)
-    );
-    const unsubNotifs = onSnapshot(
-      notifsQ,
-      (snap) => {
-        setNotifications(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ParentNotification, 'id'>),
-          }))
-        );
-        markLoaded();
-      },
-      (err) => handleListenerError(err, OperationType.LIST, 'parentNotifications')
     );
 
     const settingsRef = doc(db, 'schoolSettings', SCHOOL_ID);
@@ -756,12 +817,26 @@ function AttendanceAppContent() {
       (err) => handleListenerError(err, OperationType.LIST, 'classAttendanceRecords')
     );
 
+    const pdpaQ = query(
+      collection(db, 'pdpaConsents'),
+      where('schoolId', '==', SCHOOL_ID),
+      limit(1500)
+    );
+    const unsubPdpa = onSnapshot(
+      pdpaQ,
+      (snap) => {
+        setPdpaConsents(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PdpaConsentRecord, 'id'>) }))
+        );
+      },
+      (err) => handleListenerError(err, OperationType.LIST, 'pdpaConsents')
+    );
+
     return () => {
       unsubClassrooms();
       unsubStudents();
       unsubDays();
       unsubRecords();
-      unsubNotifs();
       unsubSettings();
       unsubIndicators();
       unsubBehaviorRecords?.();
@@ -770,6 +845,7 @@ function AttendanceAppContent() {
       unsubSlots();
       unsubClassSessions();
       unsubClassRecords();
+      unsubPdpa();
     };
   }, [authReady, userUid, userActive, seeding, listenerRetryKey]);
 
@@ -961,15 +1037,40 @@ function AttendanceAppContent() {
     return students.filter((s) => homeroomFilter.includes(s.classroom));
   }, [students, homeroomFilter]);
 
-  const visibleNotifications = useMemo(() => {
-    if (!homeroomFilter) return notifications;
-    return notifications.filter((n) => homeroomFilter.includes(n.classroom));
-  }, [notifications, homeroomFilter]);
-
   const visibleBehaviorRecords = useMemo(() => {
     if (!homeroomFilter) return behaviorRecords;
     return behaviorRecords.filter((r) => homeroomFilter.includes(r.classroom));
   }, [behaviorRecords, homeroomFilter]);
+
+  const visibleStudentIdSet = useMemo(
+    () => new Set(visibleStudents.map((s) => s.id)),
+    [visibleStudents]
+  );
+
+  const visibleAllRecords = useMemo(() => {
+    if (!homeroomFilter) return allRecords;
+    const roomSet = new Set(homeroomFilter);
+    return allRecords.filter(
+      (r) => roomSet.has(r.classroom) || visibleStudentIdSet.has(r.studentId)
+    );
+  }, [allRecords, homeroomFilter, visibleStudentIdSet]);
+
+  const visibleHomeroomClassRecords = useMemo(() => {
+    if (!homeroomFilter) return classRecords;
+    const roomSet = new Set(homeroomFilter);
+    return classRecords.filter(
+      (r) => roomSet.has(r.classroom) || visibleStudentIdSet.has(r.studentId)
+    );
+  }, [classRecords, homeroomFilter, visibleStudentIdSet]);
+
+  const visibleHomeroomSessions = useMemo(() => {
+    if (!homeroomFilter) return classSessions;
+    const roomSet = new Set(homeroomFilter);
+    const recSessionIds = new Set(visibleHomeroomClassRecords.map((r) => r.sessionId));
+    return classSessions.filter(
+      (s) => roomSet.has(s.classroom) || recSessionIds.has(s.id)
+    );
+  }, [classSessions, homeroomFilter, visibleHomeroomClassRecords]);
 
   const behaviorStudentsForUser = useMemo(() => {
     if (!isTeacherRole) return visibleStudents;
@@ -1035,6 +1136,267 @@ function AttendanceAppContent() {
     const seedIds = getSeedRosterIds();
     return students.filter((s) => seedIds.has(s.id)).length;
   }, [students]);
+
+  const pdpaConsentsByStudent = useMemo(() => {
+    const map: Record<string, PdpaConsentRecord> = {};
+    for (const c of pdpaConsents) {
+      map[c.studentId] = c;
+    }
+    return map;
+  }, [pdpaConsents]);
+
+  const currentSemesterCode = schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE;
+  const isCurrentSemesterLocked = Boolean(
+    schoolSettings?.archivedSemesters?.includes(currentSemesterCode)
+  );
+  const canManagePdpa =
+    userProfile?.role === 'admin' ||
+    userProfile?.role === 'student_affairs' ||
+    Boolean(isTeacherRole && hasHomeroomScope);
+
+  useEffect(() => {
+    if (!userUid || !userRole) return;
+    setNotifPrefs(getNotificationPrefs(userUid, userRole));
+  }, [userUid, userRole]);
+
+  useEffect(() => {
+    if (!userUid) {
+      setOfflineQueue([]);
+      return;
+    }
+    return subscribeOfflineQueue(userUid, setOfflineQueue);
+  }, [userUid]);
+
+  const syncOfflineQueueNow = async () => {
+    if (!user || !userProfile || !userActive || syncingQueueRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const snapshot = [...offlineQueue];
+    if (snapshot.length === 0) return;
+
+    syncingQueueRef.current = true;
+    setQueueSyncing(true);
+    try {
+      const activeList = students.filter((s) => s.active);
+      for (const item of snapshot) {
+        try {
+          if (item.payload.kind === 'flagpole_status') {
+            const p = item.payload;
+            const student = students.find((s) => s.id === p.studentId);
+            if (!student) {
+              removeOfflineOperation(user.uid, item.id);
+              continue;
+            }
+            const targetDayRecords = allRecords.filter((r) => r.dateKey === p.dateKey);
+            const targetDaySummary = attendanceDays.find((d) => d.dateKey === p.dateKey);
+            await saveStudentAttendance({
+              user,
+              teacherName: userProfile.displayName,
+              actorRole: userProfile.role,
+              dateKey: p.dateKey,
+              student,
+              status: p.status,
+              note: p.note,
+              existingRecord: targetDayRecords.find((r) => r.studentId === student.id),
+              existingDay: targetDaySummary,
+              allActiveStudents: activeList,
+              dayRecords: targetDayRecords,
+              autoNotifyParent: false,
+            });
+            removeOfflineOperation(user.uid, item.id);
+          } else if (item.payload.kind === 'class_session_save') {
+            const p = item.payload;
+            const slot = timetableSlots.find((s) => s.id === p.slotId);
+            if (!slot) {
+              removeOfflineOperation(user.uid, item.id);
+              continue;
+            }
+            const enrolledStudents = getSlotEnrolledStudents(slot, activeList);
+            const draftStatuses: Record<string, { status: AttendanceStatus; note: string }> = {};
+            for (const stu of enrolledStudents) {
+              draftStatuses[stu.id] = {
+                status: p.statuses[stu.id] || 'present',
+                note: p.notes[stu.id] || '',
+              };
+            }
+            const flagpoleMap = new Map<string, AttendanceRecord>();
+            for (const r of allRecords) {
+              if (r.dateKey === p.dateKey) flagpoleMap.set(r.studentId, r);
+            }
+            const sessionId = makeSessionId(p.dateKey, slot.periodNumber, slot.id);
+            const existingSession = classSessions.find((s) => s.id === sessionId);
+            const existingPeriodRecords = classRecords.filter((r) => r.sessionId === sessionId);
+            await saveClassPeriodAttendance({
+              user,
+              actorName: userProfile.displayName,
+              actorRole: userProfile.role,
+              dateKey: p.dateKey,
+              slot,
+              enrolledStudents,
+              draftStatuses,
+              flagpoleMap,
+              existingSession,
+              existingPeriodRecords,
+              teachingNote: p.teachingNote,
+              isSubstitute: p.isSubstitute,
+            });
+            removeOfflineOperation(user.uid, item.id);
+          } else if (item.payload.kind === 'behavior_record') {
+            const p = item.payload;
+            const indicator = behaviorIndicators.find((ind) => ind.id === p.indicatorId);
+            const targetStudents = students.filter((s) => p.studentIds.includes(s.id));
+            if (!indicator || targetStudents.length === 0) {
+              removeOfflineOperation(user.uid, item.id);
+              continue;
+            }
+            await recordStudentBehaviors({
+              user,
+              actorName: userProfile.displayName,
+              actorRole: userProfile.role,
+              dateKey: p.dateKey,
+              semesterCode: p.semesterCode,
+              students: targetStudents,
+              indicator,
+              customPointsMagnitude: p.customPointsMagnitude,
+              note: p.note,
+            });
+            removeOfflineOperation(user.uid, item.id);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'ไม่สามารถซิงก์รายการนี้ได้';
+          markOfflineOperationFailed(user.uid, item.id, msg);
+        }
+      }
+    } finally {
+      syncingQueueRef.current = false;
+      setQueueSyncing(false);
+    }
+  };
+
+  // Auto-replay pending offline queue items when back online
+  useEffect(() => {
+    if (!isOnline || !userUid || !userActive || dataLoading || offlineQueue.length === 0) return;
+    if (syncingQueueRef.current) return;
+    if (offlineQueue.every((item) => item.retryCount >= 3)) return;
+    const timer = window.setTimeout(() => {
+      void syncOfflineQueueNow();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, userUid, userActive, dataLoading, offlineQueue.length]);
+
+  // Role-scoped Web Push Alerts with daily deduplication
+  useEffect(() => {
+    if (!authReady || !userUid || !userActive || dataLoading || !userProfile || !notifPrefs.enabled) {
+      return;
+    }
+    const todayKey = getTodayDateKey();
+    const role = userProfile.role;
+
+    if (
+      notifPrefs.alertTruancy &&
+      (role === 'admin' || role === 'student_affairs' || role === 'advisor' || role === 'executive')
+    ) {
+      const truantCountToday = classSessions
+        .filter(
+          (s) =>
+            s.dateKey === todayKey &&
+            !s.isCancelled &&
+            (!homeroomFilter || homeroomFilter.includes(s.classroom))
+        )
+        .reduce((sum, s) => sum + (s.truancyFlagCount || 0), 0);
+      if (truantCountToday > 0 && !hasSentDailyAlert(userUid, todayKey, 'truancy_daily')) {
+        markDailyAlertSent(userUid, todayKey, 'truancy_daily');
+        void dispatchBrowserNotification({
+          title: 'พบสัญญาณขาดคาบ / หนีเรียนวันนี้',
+          body: `พบนักเรียนมาหน้าเสาธงแต่ขาดเรียนรายคาบ ${truantCountToday} กรณีในขอบเขตความรับผิดชอบของคุณ`,
+          tag: `dk-truancy-${todayKey}`,
+        });
+      }
+    }
+
+    if (
+      notifPrefs.alertDailyAbsent &&
+      (role === 'admin' || role === 'student_affairs' || role === 'advisor')
+    ) {
+      const absentCountToday = allRecords.filter(
+        (r) =>
+          r.dateKey === todayKey &&
+          r.status === 'absent' &&
+          (!homeroomFilter || homeroomFilter.includes(r.classroom))
+      ).length;
+      if (absentCountToday > 0 && !hasSentDailyAlert(userUid, todayKey, 'flagpole_absent_daily')) {
+        markDailyAlertSent(userUid, todayKey, 'flagpole_absent_daily');
+        void dispatchBrowserNotification({
+          title: 'สรุปนักเรียนขาดเรียนหน้าเสาธงวันนี้',
+          body: `มีนักเรียนขาดเรียนหน้าเสาธง ${absentCountToday} คน กรุณาตรวจสอบข้อมูลการเข้าแถว`,
+          tag: `dk-absent-${todayKey}`,
+        });
+      }
+    }
+
+    if (notifPrefs.alertAttendanceRisk80) {
+      const scopedSess = isTeacherRole
+        ? hasTeachingScope
+          ? teacherSessions
+          : visibleHomeroomSessions
+        : classSessions;
+      const scopedRecs = isTeacherRole
+        ? hasTeachingScope
+          ? teacherClassRecords
+          : visibleHomeroomClassRecords
+        : classRecords;
+
+      const heldBySlot = new Map<string, number>();
+      const sessionSlotMap = new Map<string, string>();
+      for (const s of scopedSess) {
+        if (s.semesterCode !== currentSemesterCode || s.isCancelled) continue;
+        sessionSlotMap.set(s.id, s.slotId);
+        heldBySlot.set(s.slotId, (heldBySlot.get(s.slotId) || 0) + 1);
+      }
+      const missedByStudentSlot = new Map<string, number>();
+      for (const r of scopedRecs) {
+        if (r.status !== 'absent' && r.status !== 'leave') continue;
+        const slotId = sessionSlotMap.get(r.sessionId) || r.slotId;
+        if (!slotId) continue;
+        const key = `${r.studentId}::${slotId}`;
+        missedByStudentSlot.set(key, (missedByStudentSlot.get(key) || 0) + 1);
+      }
+      let riskCount = 0;
+      missedByStudentSlot.forEach((missed, key) => {
+        const [, slotId] = key.split('::');
+        const total = heldBySlot.get(slotId) || 0;
+        if (total >= 3 && (total - missed) / total < 0.8) {
+          riskCount += 1;
+        }
+      });
+      if (riskCount > 0 && !hasSentDailyAlert(userUid, todayKey, 'risk80_daily')) {
+        markDailyAlertSent(userUid, todayKey, 'risk80_daily');
+        void dispatchBrowserNotification({
+          title: 'แจ้งเตือนนักเรียนเสี่ยงเวลาเรียนต่ำกว่า 80%',
+          body: `พบนักเรียนที่มีอัตราเข้าเรียนรายวิชาต่ำกว่าเกณฑ์ 80% จำนวน ${riskCount} กรณีในภาคเรียน ${currentSemesterCode}`,
+          tag: `dk-risk80-${todayKey}`,
+        });
+      }
+    }
+  }, [
+    authReady,
+    userUid,
+    userActive,
+    dataLoading,
+    userProfile,
+    notifPrefs,
+    classSessions,
+    allRecords,
+    homeroomFilter,
+    isTeacherRole,
+    hasTeachingScope,
+    teacherSessions,
+    visibleHomeroomSessions,
+    teacherClassRecords,
+    visibleHomeroomClassRecords,
+    classRecords,
+    currentSemesterCode,
+  ]);
 
   const desktopNavItems = useMemo(() => {
     if (!userProfile) return [];
@@ -1242,9 +1604,9 @@ function AttendanceAppContent() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-3">
+        <div className="bg-white border border-slate-200 rounded-2xl px-8 py-7 shadow-xs text-center space-y-3">
           <div className="w-10 h-10 border-3 border-[#0F3D5E] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm text-slate-600">กำลังเชื่อมต่อระบบฐานข้อมูลโรงเรียนธรรมโฆสิต...</p>
+          <p className="text-sm font-medium text-slate-700">กำลังเชื่อมต่อระบบฐานข้อมูลโรงเรียนธรรมโฆสิต...</p>
         </div>
       </div>
     );
@@ -1294,7 +1656,7 @@ function AttendanceAppContent() {
   if (seeding) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3 shadow-xs">
           <div className="w-10 h-10 border-3 border-[#0F3D5E] border-t-transparent rounded-full animate-spin mx-auto" />
           <h2 className="text-lg font-semibold text-slate-900">กำลังจัดเตรียมข้อมูลภาคเรียนที่ 1/2569</h2>
           <p className="text-sm text-slate-600">
@@ -1313,7 +1675,7 @@ function AttendanceAppContent() {
   return (
     <div className="min-h-screen bg-slate-50 flex print:block print:min-h-0 print:bg-white">
       {/* Desktop & Landscape Tablet Sidebar */}
-      <aside className="no-print hidden lg:flex w-64 shrink-0 flex-col bg-white border-r border-slate-200 sticky top-0 h-screen">
+      <aside className="no-print hidden lg:flex w-64 shrink-0 flex-col bg-white border-r border-slate-200 sticky top-0 h-screen z-20">
         <div className="p-5 border-b border-slate-200 flex items-center gap-3">
           <img
             src={SCHOOL_LOGO_URL}
@@ -1394,6 +1756,21 @@ function AttendanceAppContent() {
               · @{userProfile.username}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowSecurityAlertsModal(true)}
+            className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium inline-flex items-center justify-between gap-2 cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <BellRing className="w-3.5 h-3.5 text-[#0F3D5E]" />
+              แจ้งเตือน &amp; ซิงค์ออฟไลน์
+            </span>
+            {offlineQueue.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-mono text-[11px] font-bold">
+                {offlineQueue.length}
+              </span>
+            )}
+          </button>
           <PWAInstallButton />
           <button
             type="button"
@@ -1416,7 +1793,7 @@ function AttendanceAppContent() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-8 print:block print:pb-0 relative">
-        {/* Subtle Colorful Line-Art Backdrop on Phone & Tablet (< lg) */}
+        {/* Subtle Mobile/Tablet Background Line Art (< lg) */}
         <MobileCanvasLineArtBackdrop />
 
         {/* Scenic Photo Header for Teachers on Phone & Tablet (< lg) */}
@@ -1438,12 +1815,14 @@ function AttendanceAppContent() {
             onDateChange={setSelectedDate}
             onChangePassword={openChangePasswordModal}
             onSignOut={handleSignOutClick}
+            onOpenSecurityAlerts={() => setShowSecurityAlertsModal(true)}
+            alertBadgeCount={offlineQueue.length}
           />
         )}
 
         {/* Top Bar (Strict 1-row contract; hidden on < lg when teacher photo header is active) */}
         <header
-          className={`no-print sticky top-0 z-30 bg-white/98 lg:bg-white/95 lg:backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 h-16 ${
+          className={`no-print sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-6 h-16 ${
             isTeacherRole ? 'hidden lg:flex' : 'flex'
           } items-center justify-between gap-4 relative`}
         >
@@ -1493,6 +1872,21 @@ function AttendanceAppContent() {
                 className="min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-mono tabular-nums text-slate-800 focus:outline-none focus:border-[#0F3D5E]"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowSecurityAlertsModal(true)}
+              className="lg:hidden relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              aria-label="ศูนย์แจ้งเตือน ซิงค์ และความปลอดภัย"
+              title="ศูนย์แจ้งเตือน ซิงค์ และความปลอดภัย"
+            >
+              <BellRing className="w-4 h-4" />
+              {offlineQueue.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold font-mono flex items-center justify-center">
+                  {offlineQueue.length > 9 ? '9+' : offlineQueue.length}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"
@@ -1585,27 +1979,51 @@ function AttendanceAppContent() {
               currentDaySummary={currentDaySummary}
               loading={dataLoading}
               isAdvisor={isTeacherRole}
+              isSemesterLocked={isCurrentSemesterLocked}
+              isAdmin={userProfile.role === 'admin'}
+              pdpaConsentsByStudent={pdpaConsentsByStudent}
+              canManagePdpa={canManagePdpa}
+              onOpenPdpaConsent={setPdpaModalStudent}
               onUpdateStatus={(student, status: AttendanceStatus, note) =>
                 withSavingIndicator(
-                  () =>
-                    saveStudentAttendance({
-                      user,
-                      teacherName: userProfile.displayName,
-                      actorRole: userProfile.role,
-                      dateKey: selectedDate,
-                      student,
-                      status,
-                      note,
-                      existingRecord: dayRecords.find((r) => r.studentId === student.id),
-                      existingDay: currentDaySummary,
-                      allActiveStudents: activeStudents,
-                      dayRecords,
-                      autoNotifyParent: status === 'absent' || status === 'late',
-                    }),
+                  async () => {
+                    try {
+                      return await saveStudentAttendance({
+                        user,
+                        teacherName: userProfile.displayName,
+                        actorRole: userProfile.role,
+                        dateKey: selectedDate,
+                        student,
+                        status,
+                        note,
+                        existingRecord: dayRecords.find((r) => r.studentId === student.id),
+                        existingDay: currentDaySummary,
+                        allActiveStudents: activeStudents,
+                        dayRecords,
+                        autoNotifyParent: false,
+                      });
+                    } catch (err) {
+                      if (isOfflineOrNetworkError(err)) {
+                        enqueueOfflineOperation(
+                          user.uid,
+                          {
+                            kind: 'flagpole_status',
+                            dateKey: selectedDate,
+                            studentId: student.id,
+                            status,
+                            note: note || '',
+                          },
+                          `เช็คชื่อหน้าเสาธง ${student.fullName} (${status})`
+                        );
+                        return { notifiedParent: false };
+                      }
+                      throw err;
+                    }
+                  },
                   status
                 )
               }
-              onConfirmDailySummary={(classroom, notifyParents) =>
+              onConfirmDailySummary={(classroom) =>
                 withSavingIndicator(
                   () =>
                     confirmDailySummary({
@@ -1616,7 +2034,7 @@ function AttendanceAppContent() {
                       allActiveStudents: activeStudents,
                       dayRecords,
                       existingDay: currentDaySummary,
-                      notifyParents,
+                      notifyParents: false,
                     }),
                   'confirm'
                 )
@@ -1649,6 +2067,25 @@ function AttendanceAppContent() {
                 allRecords={allRecords}
                 canManageHoliday={canManageStructure}
                 executiveLineGroupTitle={schoolSettings?.executiveLineGroupTitle}
+                pdpaConsents={pdpaConsents}
+                semesterCode={currentSemesterCode}
+                archivedSemesters={schoolSettings?.archivedSemesters || []}
+                onExportStatisticalExcel={() =>
+                  withSavingIndicator(async () => {
+                    await exportStatisticalWorkbookExcel({
+                      actorUser: user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      semesterCode: currentSemesterCode,
+                      students,
+                      classrooms: activeClassrooms,
+                      attendanceDays,
+                      behaviorRecords,
+                      pdpaConsents,
+                      baseScore: schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE,
+                    });
+                  })
+                }
                 onSelectStudent={setSelectedStudentModal}
                 onSendExecutiveSummary={() =>
                   withSavingIndicator(
@@ -1689,9 +2126,18 @@ function AttendanceAppContent() {
                 students={visibleStudents}
                 attendanceDays={attendanceDays}
                 allDayRecords={allRecords}
-                notifications={visibleNotifications}
                 scopedClassrooms={homeroomFilter}
                 classrooms={visibleClassrooms}
+                onLogExport={(summary, targetLabel) => {
+                  void logAuditEvent({
+                    actorUser: user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    actionType: 'data_export',
+                    summary,
+                    targetLabel,
+                  });
+                }}
               />
             )}
 
@@ -1713,15 +2159,52 @@ function AttendanceAppContent() {
                 currentDaySummary={currentDaySummary}
                 behaviorIndicators={behaviorIndicators}
                 loading={dataLoading}
+                isSemesterLocked={isCurrentSemesterLocked}
                 onSaveSession={(params) =>
                   withSavingIndicator(
-                    () =>
-                      saveClassPeriodAttendance({
-                        user,
-                        actorName: userProfile.displayName,
-                        actorRole: userProfile.role,
-                        ...params,
-                      }),
+                    async () => {
+                      try {
+                        return await saveClassPeriodAttendance({
+                          user,
+                          actorName: userProfile.displayName,
+                          actorRole: userProfile.role,
+                          ...params,
+                        });
+                      } catch (err) {
+                        if (isOfflineOrNetworkError(err)) {
+                          const statuses: Record<string, AttendanceStatus> = {};
+                          const notes: Record<string, string> = {};
+                          Object.entries(params.draftStatuses).forEach(([id, v]) => {
+                            statuses[id] = v.status;
+                            if (v.note) notes[id] = v.note;
+                          });
+                          enqueueOfflineOperation(
+                            user.uid,
+                            {
+                              kind: 'class_session_save',
+                              dateKey: params.dateKey,
+                              semesterCode: params.slot.semesterCode,
+                              slotId: params.slot.id,
+                              statuses,
+                              notes,
+                              teachingNote: params.teachingNote,
+                              isSubstitute: params.isSubstitute,
+                            },
+                            `เช็คชื่อคาบ ${params.slot.periodNumber} ${params.slot.subjectCode} (${params.slot.classroom})`
+                          );
+                          return {
+                            sessionId: makeSessionId(
+                              params.dateKey,
+                              params.slot.periodNumber,
+                              params.slot.id
+                            ),
+                            truancyFlagCount: 0,
+                            absentCount: 0,
+                          };
+                        }
+                        throw err;
+                      }
+                    },
                     'confirm',
                     'กำลังบันทึกการเช็คชื่อ...'
                   )
@@ -1790,7 +2273,6 @@ function AttendanceAppContent() {
                 sessions={classSessions}
                 classRecords={classRecords}
                 flagpoleDayRecords={visibleDayRecords}
-                notifications={visibleNotifications}
                 behaviorIndicators={behaviorIndicators}
                 onSelectStudent={setSelectedStudentModal}
                 onSendTruancyAlert={(params) =>
@@ -1872,7 +2354,17 @@ function AttendanceAppContent() {
                       : userProfile.assignedSubjects
                     : undefined
                 }
-                semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+                semesterCode={currentSemesterCode}
+                onLogExport={(summary, targetLabel) => {
+                  void logAuditEvent({
+                    actorUser: user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    actionType: 'data_export',
+                    summary,
+                    targetLabel,
+                  });
+                }}
               />
             )}
 
@@ -1961,6 +2453,26 @@ function AttendanceAppContent() {
                 classroomEntities={classrooms}
                 canManageStructure={canManageStructure}
                 scopedClassrooms={homeroomFilter}
+                pdpaConsentsByStudent={pdpaConsentsByStudent}
+                canManagePdpa={canManagePdpa}
+                onOpenPdpaConsent={setPdpaModalStudent}
+                onBulkApproveRoomPdpa={(classroom, roomStudents) =>
+                  withSavingIndicator(async () => {
+                    await bulkSaveRoomPdpaConsent({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      students: roomStudents,
+                      classroomLabel: classroom,
+                      consentStatus: 'consented',
+                      allowAttendanceAlert: true,
+                      allowPhotoVerify: true,
+                      allowAcademicAnalytics: true,
+                      consentMethod: 'paper',
+                      consentDateKey: getTodayDateKey(),
+                    });
+                  })
+                }
                 onCreateStudent={(data) =>
                   withSavingIndicator(() => createStudentWithContact({ user, ...data }))
                 }
@@ -1973,6 +2485,56 @@ function AttendanceAppContent() {
                 }
                 onToggleClassroom={(classroomId, active) =>
                   withSavingIndicator(() => toggleClassroomActive(classroomId, active))
+                }
+                onCreateGradeWithRooms={(params) =>
+                  withSavingIndicator(() =>
+                    createGradeLevelWithRooms({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onEditClassroom={(params) =>
+                  withSavingIndicator(() =>
+                    editClassroomAndCascade({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onDeleteClassroom={(params) =>
+                  withSavingIndicator(() =>
+                    deleteClassroomAndCleanup({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onRenameGradeLevel={(params) =>
+                  withSavingIndicator(() =>
+                    renameGradeLevelAndCascade({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onDeleteGradeLevel={(params) =>
+                  withSavingIndicator(() =>
+                    deleteGradeLevelAndClassrooms({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
                 }
                 onSelectStudent={setSelectedStudentModal}
                 onImportExcelStudents={(rows) =>
@@ -1999,20 +2561,52 @@ function AttendanceAppContent() {
               indicators={behaviorIndicators}
               records={behaviorRecordsForUser}
               selectedDate={selectedDate}
-              semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
+              semesterCode={currentSemesterCode}
               baseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
               loading={dataLoading}
+              isSemesterLocked={isCurrentSemesterLocked}
+              pdpaConsentsByStudent={pdpaConsentsByStudent}
               onSelectStudent={setSelectedStudentModal}
               onRecordBehaviors={(params) =>
                 withSavingIndicator(
-                  () =>
-                    recordStudentBehaviors({
-                      user,
-                      actorName: userProfile.displayName,
-                      actorRole: userProfile.role,
-                      ...params,
-                    }),
-                  params.indicator.type === 'merit' ? 'present' : 'absent'
+                  async () => {
+                    try {
+                      return await recordStudentBehaviors({
+                        user,
+                        actorName: userProfile.displayName,
+                        actorRole: userProfile.role,
+                        ...params,
+                      });
+                    } catch (err) {
+                      if (isOfflineOrNetworkError(err)) {
+                        enqueueOfflineOperation(
+                          user.uid,
+                          {
+                            kind: 'behavior_record',
+                            dateKey: params.dateKey,
+                            semesterCode: params.semesterCode,
+                            studentIds: params.students.map((s) => s.id),
+                            indicatorId: params.indicator.id,
+                            customPointsMagnitude: params.customPointsMagnitude,
+                            note: params.note,
+                          },
+                          `พฤติกรรม ${params.indicator.title} (${params.students.length} คน)`
+                        );
+                        return params.students.length;
+                      }
+                      throw err;
+                    }
+                  },
+                  params.indicator.type === 'merit' ? 'present' : 'absent',
+                  params.indicator.type === 'merit'
+                    ? 'เพิ่มคะแนน · กำลังบันทึก'
+                    : 'หักคะแนน · กำลังบันทึก'
+                )
+              }
+              onBehaviorTapEffect={(type, label) =>
+                triggerColorCircleFlash(
+                  type === 'merit' ? 'present' : 'absent',
+                  label || (type === 'merit' ? 'เลือก: เพิ่มคะแนน (+)' : 'เลือก: หักคะแนน (-)')
                 )
               }
               onDeleteRecord={(record) =>
@@ -2085,18 +2679,17 @@ function AttendanceAppContent() {
             <TeacherStatsView
               selectedDate={selectedDate}
               currentUserProfile={userProfile}
-              students={behaviorStudentsForUser}
-              classrooms={behaviorClassroomsForUser}
+              students={visibleStudents}
+              classrooms={visibleClassrooms}
               attendanceDays={attendanceDays}
-              allRecords={allRecords}
-              subjects={hasTeachingScope ? teacherSubjects : subjects}
-              sessions={hasTeachingScope ? teacherSessions : classSessions}
-              classRecords={hasTeachingScope ? teacherClassRecords : classRecords}
-              behaviorRecords={behaviorRecordsForUser}
+              allRecords={visibleAllRecords}
+              subjects={subjects}
+              sessions={visibleHomeroomSessions}
+              classRecords={visibleHomeroomClassRecords}
+              behaviorRecords={visibleBehaviorRecords}
               semesterCode={schoolSettings?.currentSemesterCode || CURRENT_SEMESTER_CODE}
               baseScore={schoolSettings?.behaviorBaseScore ?? DEFAULT_BEHAVIOR_BASE_SCORE}
               hasHomeroomScope={Boolean(homeroomFilter && homeroomFilter.length > 0)}
-              hasTeachingScope={Boolean(teacherAssignedSubjectIds && teacherAssignedSubjectIds.size > 0)}
               loading={dataLoading}
               onSelectStudent={setSelectedStudentModal}
             />
@@ -2138,7 +2731,7 @@ function AttendanceAppContent() {
                   clearSeedSampleData({
                     students,
                     records: allRecords,
-                    notifications,
+                    notifications: [],
                     adminUser: user,
                     adminName: userProfile.displayName,
                   })
@@ -2170,6 +2763,7 @@ function AttendanceAppContent() {
                     adminName: userProfile.displayName,
                     students,
                     existingClassrooms: classrooms,
+                    existingSettings: schoolSettings,
                     ...params,
                   })
                 )
@@ -2178,6 +2772,47 @@ function AttendanceAppContent() {
               onChangeStaffPassword={(params) =>
                 withSavingIndicator(() =>
                   changeStaffPasswordWithCurrent(params)
+                )
+              }
+              onToggleSemesterArchive={(semesterCode, archive) =>
+                withSavingIndicator(async () => {
+                  await toggleSemesterArchive({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    semesterCode,
+                    archive,
+                    existing: schoolSettings,
+                  });
+                })
+              }
+              onRevokeUserSessions={(targetUser) =>
+                withSavingIndicator(() =>
+                  revokeUserSessions({
+                    actorUser: user,
+                    actorName: userProfile.displayName,
+                    actorRole: userProfile.role,
+                    targetUser,
+                  })
+                )
+              }
+              onExportBackupJson={(includePrivateContacts) =>
+                withSavingIndicator(() =>
+                  exportFullSystemBackupJson({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    semesterCode: currentSemesterCode,
+                    includePrivateContacts,
+                  })
+                )
+              }
+              onVerifyBackupFile={(rawText) => verifyBackupJsonFile(rawText)}
+              onRestoreBackup={(preview) =>
+                withSavingIndicator(() =>
+                  restoreSystemBackup({
+                    adminUser: user,
+                    adminName: userProfile.displayName,
+                    preview,
+                  })
                 )
               }
             />
@@ -2558,7 +3193,60 @@ function AttendanceAppContent() {
         </div>
       )}
 
-      <OfflineIndicator />
+      <PdpaConsentModal
+        student={pdpaModalStudent}
+        existingConsent={pdpaModalStudent ? pdpaConsentsByStudent[pdpaModalStudent.id] || null : null}
+        canEdit={canManagePdpa}
+        onSave={(params) =>
+          withSavingIndicator(() =>
+            savePdpaConsent({
+              user,
+              actorName: userProfile.displayName,
+              actorRole: userProfile.role,
+              existing: pdpaConsentsByStudent[params.student.id] || null,
+              ...params,
+            })
+          )
+        }
+        onClose={() => setPdpaModalStudent(null)}
+      />
+
+      <SecurityAndAlertsModal
+        open={showSecurityAlertsModal}
+        userProfile={userProfile}
+        isOnline={isOnline}
+        queueItems={offlineQueue}
+        queueSyncing={queueSyncing}
+        notifPrefs={notifPrefs}
+        onUpdateNotifPrefs={(next) => {
+          setNotifPrefs(next);
+          saveNotificationPrefs(user.uid, next);
+        }}
+        onSyncQueueNow={syncOfflineQueueNow}
+        onClearQueue={() => clearOfflineQueue(user.uid)}
+        onRevokeOtherSessions={() =>
+          withSavingIndicator(() =>
+            revokeUserSessions({
+              actorUser: user,
+              actorName: userProfile.displayName,
+              actorRole: userProfile.role,
+              targetUser: userProfile,
+            })
+          )
+        }
+        onOpenChangePassword={() => {
+          setShowSecurityAlertsModal(false);
+          openChangePasswordModal();
+        }}
+        onClose={() => setShowSecurityAlertsModal(false)}
+      />
+
+      <OfflineIndicator
+        queueItems={offlineQueue}
+        syncing={queueSyncing}
+        onSyncNow={() => void syncOfflineQueueNow()}
+        onClearFailed={() => clearOfflineQueue(user.uid)}
+      />
     </div>
   );
 }

@@ -261,7 +261,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'schoolId', 'username', 'displayName', 'email',
           'role', 'assignedRoom', 'assignedRooms', 'assignedSubjects',
-          'active', 'authProvider', 'createdAt', 'updatedAt'
+          'active', 'authProvider', 'sessionEpoch', 'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.schoolId == 'dhammakhosit' &&
@@ -274,6 +274,7 @@ service cloud.firestore {
         (!data.keys().hasAny(['assignedSubjects']) || isValidAssignedSubjects(data.assignedSubjects)) &&
         data.active is bool &&
         data.authProvider == 'password' &&
+        (!data.keys().hasAny(['sessionEpoch']) || (data.sessionEpoch is int && data.sessionEpoch >= 1 && data.sessionEpoch <= 1000000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -428,6 +429,39 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSemesterItem(code) {
+      return code is string && code.size() <= 16 && code.matches('^[0-9]{4}-[12]$');
+    }
+
+    function isValidArchivedSemesters(sems) {
+      return sems is list &&
+        sems.size() <= 24 &&
+        (sems.size() <= 0 || isValidSemesterItem(sems[0])) &&
+        (sems.size() <= 1 || isValidSemesterItem(sems[1])) &&
+        (sems.size() <= 2 || isValidSemesterItem(sems[2])) &&
+        (sems.size() <= 3 || isValidSemesterItem(sems[3])) &&
+        (sems.size() <= 4 || isValidSemesterItem(sems[4])) &&
+        (sems.size() <= 5 || isValidSemesterItem(sems[5])) &&
+        (sems.size() <= 6 || isValidSemesterItem(sems[6])) &&
+        (sems.size() <= 7 || isValidSemesterItem(sems[7])) &&
+        (sems.size() <= 8 || isValidSemesterItem(sems[8])) &&
+        (sems.size() <= 9 || isValidSemesterItem(sems[9])) &&
+        (sems.size() <= 10 || isValidSemesterItem(sems[10])) &&
+        (sems.size() <= 11 || isValidSemesterItem(sems[11])) &&
+        (sems.size() <= 12 || isValidSemesterItem(sems[12])) &&
+        (sems.size() <= 13 || isValidSemesterItem(sems[13])) &&
+        (sems.size() <= 14 || isValidSemesterItem(sems[14])) &&
+        (sems.size() <= 15 || isValidSemesterItem(sems[15])) &&
+        (sems.size() <= 16 || isValidSemesterItem(sems[16])) &&
+        (sems.size() <= 17 || isValidSemesterItem(sems[17])) &&
+        (sems.size() <= 18 || isValidSemesterItem(sems[18])) &&
+        (sems.size() <= 19 || isValidSemesterItem(sems[19])) &&
+        (sems.size() <= 20 || isValidSemesterItem(sems[20])) &&
+        (sems.size() <= 21 || isValidSemesterItem(sems[21])) &&
+        (sems.size() <= 22 || isValidSemesterItem(sems[22])) &&
+        (sems.size() <= 23 || isValidSemesterItem(sems[23]));
+    }
+
     function isValidSchoolSettings(data) {
       return data.keys().hasAll([
           'schoolId', 'currentSemesterCode', 'updatedByUid', 'updatedByName',
@@ -435,13 +469,14 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'schoolId', 'currentSemesterCode', 'executiveLineGroupTitle',
-          'behaviorBaseScore', 'updatedByUid', 'updatedByName',
+          'behaviorBaseScore', 'archivedSemesters', 'updatedByUid', 'updatedByName',
           'createdAt', 'updatedAt'
         ]) &&
         data.schoolId == 'dhammakhosit' &&
         data.currentSemesterCode is string && data.currentSemesterCode.size() <= 16 && data.currentSemesterCode.matches('^[0-9]{4}-[12]$') &&
         (!data.keys().hasAny(['executiveLineGroupTitle']) || (data.executiveLineGroupTitle is string && data.executiveLineGroupTitle.size() <= 120)) &&
         (!data.keys().hasAny(['behaviorBaseScore']) || (data.behaviorBaseScore is int && data.behaviorBaseScore >= 50 && data.behaviorBaseScore <= 1000)) &&
+        (!data.keys().hasAny(['archivedSemesters']) || isValidArchivedSemesters(data.archivedSemesters)) &&
         data.updatedByUid is string && data.updatedByUid.size() <= 128 && data.updatedByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
         data.createdAt is timestamp &&
@@ -515,13 +550,50 @@ service cloud.firestore {
           'actorUid', 'actorName', 'actorRole', 'createdAt'
         ]) &&
         data.schoolId == 'dhammakhosit' &&
-        data.actionType in ['attendance_edit', 'class_attendance_edit', 'academic_setup', 'holiday_toggle', 'semester_change', 'classroom_promote', 'role_change', 'seed_cleanup', 'db_maintenance', 'settings_update', 'behavior_indicator', 'behavior_record'] &&
+        data.actionType in [
+          'attendance_edit', 'class_attendance_edit', 'academic_setup', 'holiday_toggle',
+          'semester_change', 'semester_archive', 'classroom_promote', 'classroom_manage', 'role_change',
+          'seed_cleanup', 'db_maintenance', 'settings_update', 'behavior_indicator',
+          'behavior_record', 'data_export', 'system_backup', 'pdpa_consent', 'security_session'
+        ] &&
         data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300 &&
         data.targetLabel is string && data.targetLabel.size() <= 120 &&
         data.actorUid is string && data.actorUid.size() <= 128 && data.actorUid.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
         data.actorRole in ['admin', 'advisor', 'subject_teacher', 'student_affairs', 'executive'] &&
         data.createdAt is timestamp;
+    }
+
+    function isValidPdpaConsent(data) {
+      return data.keys().hasAll([
+          'schoolId', 'studentId', 'studentCode', 'studentName', 'classroom',
+          'consentStatus', 'allowAttendanceAlert', 'allowPhotoVerify', 'allowAcademicAnalytics',
+          'parentSignerName', 'consentMethod', 'consentDateKey', 'note',
+          'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'schoolId', 'studentId', 'studentCode', 'studentName', 'classroom',
+          'consentStatus', 'allowAttendanceAlert', 'allowPhotoVerify', 'allowAcademicAnalytics',
+          'parentSignerName', 'consentMethod', 'consentDateKey', 'note',
+          'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.schoolId == 'dhammakhosit' &&
+        data.studentId is string && data.studentId.size() <= 128 && data.studentId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.studentCode is string && data.studentCode.size() >= 2 && data.studentCode.size() <= 20 && data.studentCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120 &&
+        data.classroom is string && data.classroom.size() >= 2 && data.classroom.size() <= 24 &&
+        data.consentStatus in ['pending', 'consented', 'declined'] &&
+        data.allowAttendanceAlert is bool &&
+        data.allowPhotoVerify is bool &&
+        data.allowAcademicAnalytics is bool &&
+        data.parentSignerName is string && data.parentSignerName.size() <= 120 &&
+        data.consentMethod in ['paper', 'digital_parent', 'verbal_verified'] &&
+        data.consentDateKey is string && data.consentDateKey.size() <= 16 &&
+        data.note is string && data.note.size() <= 300 &&
+        data.recordedByUid is string && data.recordedByUid.size() <= 128 && data.recordedByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidElectiveStudentIds(ids) {
@@ -769,8 +841,8 @@ service cloud.firestore {
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'username', 'authProvider', 'role', 'assignedRoom',
-              'assignedRooms', 'assignedSubjects', 'active', 'inviteDocId', 'photoURL',
-              'createdAt', 'updatedAt'
+              'assignedRooms', 'assignedSubjects', 'active', 'sessionEpoch',
+              'inviteDocId', 'photoURL', 'createdAt', 'updatedAt'
             ])
           ) ||
           (
@@ -779,7 +851,11 @@ service cloud.firestore {
             incoming().username == existing().get('username', incoming().username) &&
             incoming().assignedRooms == existing().get('assignedRooms', []) &&
             incoming().active == existing().get('active', true) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            (!incoming().keys().hasAny(['sessionEpoch']) || (
+              incoming().sessionEpoch >= existing().get('sessionEpoch', 1) &&
+              incoming().sessionEpoch <= existing().get('sessionEpoch', 1) + 1
+            )) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'sessionEpoch', 'updatedAt'])
           ) ||
           (
             isOwner(userId) &&
@@ -838,7 +914,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'gradeLevel', 'roomNumber', 'displayName', 'sortOrder', 'active', 'updatedAt'
         ]);
-      allow delete: if isValidId(classroomId) && isAdmin();
+      allow delete: if isValidId(classroomId) && (isAdmin() || isStudentAffairs());
     }
 
     match /students/{studentId} {
@@ -969,6 +1045,7 @@ service cloud.firestore {
           (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'recordedByUid', 'recordedByName', 'parentNotified', 'updatedAt'])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'facePhotoDataUrl', 'faceVerified', 'verifiedAtIso', 'recordedByUid', 'recordedByName', 'parentNotified', 'updatedAt'])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['parentNotified', 'recordedByUid', 'recordedByName', 'updatedAt'])) ||
+          ((isAdmin() || isStudentAffairs()) && incoming().diff(existing()).affectedKeys().hasOnly(['classroom', 'recordedByUid', 'recordedByName', 'updatedAt'])) ||
           isAdmin()
         );
       allow delete: if isValidId(recordId) && isAdmin();
@@ -1029,8 +1106,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'currentSemesterCode', 'executiveLineGroupTitle', 'behaviorBaseScore',
-          'executiveTelegramChatId', 'executiveTelegramTitle',
-          'updatedByUid', 'updatedByName', 'updatedAt'
+          'archivedSemesters', 'updatedByUid', 'updatedByName', 'updatedAt'
         ]);
       allow delete: if false;
     }
@@ -1039,7 +1115,10 @@ service cloud.firestore {
       allow get: if isValidId(logId) && (isAdmin() || isStudentAffairs() || isExecutive());
       allow list: if (isAdmin() || isStudentAffairs() || isExecutive()) && resource.data.schoolId == 'dhammakhosit';
       allow create: if isValidId(logId) &&
-        isActiveStaff() &&
+        (
+          isActiveStaff() ||
+          (isExecutive() && incoming().actionType == 'data_export')
+        ) &&
         isValidAuditLog(incoming()) &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
@@ -1094,9 +1173,14 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().recordedByUid == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'note', 'pointsDelta', 'recordedByUid', 'recordedByName', 'updatedAt'
-        ]);
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'note', 'pointsDelta', 'recordedByUid', 'recordedByName', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'classroom', 'recordedByUid', 'recordedByName', 'updatedAt'
+          ])
+        );
       allow delete: if isValidId(recordId) && (
         isAdmin() ||
         isStudentAffairs() ||
@@ -1201,6 +1285,9 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
+          ((isAdmin() || isStudentAffairs()) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'classroom', 'recordedByUid', 'recordedByName', 'updatedAt'
+          ])) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'recordedByUid', 'recordedByName', 'isSubstitute', 'isCancelled',
             'cancelReason', 'teachingNote', 'totalStudents', 'presentCount',
@@ -1250,12 +1337,46 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
+          ((isAdmin() || isStudentAffairs()) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'classroom', 'recordedByUid', 'recordedByName', 'updatedAt'
+          ])) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'note', 'flagpoleStatus', 'isTruantSuspect',
             'recordedByUid', 'recordedByName', 'updatedAt'
           ])
         );
       allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    match /pdpaConsents/{studentId} {
+      allow get: if isValidId(studentId) && canReadSchoolData();
+      allow list: if canReadSchoolData() && resource.data.schoolId == 'dhammakhosit';
+      allow create: if isValidId(studentId) &&
+        isActiveStaff() &&
+        isValidPdpaConsent(incoming()) &&
+        incoming().studentId == studentId &&
+        (isAdmin() || isStudentAffairs() || canManageRoom(incoming().classroom)) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(studentId)) &&
+        get(/databases/$(database)/documents/students/$(studentId)).data.classroom == incoming().classroom;
+      allow update: if isValidId(studentId) &&
+        isActiveStaff() &&
+        isValidPdpaConsent(incoming()) &&
+        incoming().schoolId == existing().schoolId &&
+        incoming().studentId == existing().studentId &&
+        (isAdmin() || isStudentAffairs() || (canManageRoom(existing().classroom) && canManageRoom(incoming().classroom))) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentCode', 'studentName', 'classroom', 'consentStatus',
+          'allowAttendanceAlert', 'allowPhotoVerify', 'allowAcademicAnalytics',
+          'parentSignerName', 'consentMethod', 'consentDateKey', 'note',
+          'recordedByUid', 'recordedByName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(studentId) && isAdmin();
     }
   }
 }
