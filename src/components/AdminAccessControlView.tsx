@@ -160,6 +160,10 @@ const AUDIT_ACTION_META: Record<AuditActionType, { label: string; badgeClass: st
     label: 'จัดการระดับชั้น & ห้องเรียน',
     badgeClass: 'bg-sky-50 text-sky-900 border-sky-200',
   },
+  student_manage: {
+    label: 'จัดการทะเบียนนักเรียน',
+    badgeClass: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  },
   seed_cleanup: {
     label: 'ล้างข้อมูลตัวอย่าง',
     badgeClass: 'bg-red-50 text-red-900 border-red-200',
@@ -414,6 +418,7 @@ export function AdminAccessControlView({
     | 'academic_setup'
     | 'holiday_toggle'
     | 'role_change'
+    | 'student_manage'
     | 'pdpa_consent'
     | 'security_backup'
     | 'system'
@@ -2265,7 +2270,7 @@ export function AdminAccessControlView({
                   เลื่อนชั้นนักเรียนขึ้นปีการศึกษาใหม่ (Classroom Auto-Promotion)
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  เลื่อนระดับชั้นนักเรียนที่ยังศึกษาอยู่ทั้งหมดขึ้น 1 ชั้นโดยอัตโนมัติ (เช่น ป.4/1 → ป.5/1, ม.1/1 → ม.2/1) สร้างห้องเรียนใหม่ให้อัตโนมัติ และปิดสถานะนักเรียนชั้นที่จบการศึกษา
+                  เลื่อนระดับชั้นนักเรียนที่ยังศึกษาอยู่ทั้งหมดขึ้น 1 ชั้นโดยอัตโนมัติ (เช่น ม.1/1 → ม.2/1, ม.4/1 → ม.5/1) สร้างห้องเรียนใหม่ให้อัตโนมัติ และปิดสถานะนักเรียนชั้นที่จบการศึกษา
                 </p>
               </div>
             </div>
@@ -2293,7 +2298,7 @@ export function AdminAccessControlView({
                 เลือกชั้นที่จบการศึกษา (ปิดสถานะ active แทนการเลื่อนชั้น)
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {STANDARD_GRADE_LEVELS.filter((g) => ['อ.3', 'ป.6', 'ม.3', 'ม.6'].includes(g)).map(
+                {STANDARD_GRADE_LEVELS.filter((g) => ['ม.3', 'ม.6'].includes(g)).map(
                   (grade) => {
                     const checked = graduatingGrades.includes(grade);
                     return (
@@ -2411,6 +2416,7 @@ export function AdminAccessControlView({
                 { id: 'academic_setup', label: 'วิชา & ตารางสอน' },
                 { id: 'holiday_toggle', label: 'วันหยุด' },
                 { id: 'role_change', label: 'สิทธิ์ผู้ใช้' },
+                { id: 'student_manage', label: 'ทะเบียนนักเรียน' },
                 { id: 'pdpa_consent', label: 'PDPA' },
                 { id: 'security_backup', label: 'สำรอง/ส่งออก/ความปลอดภัย' },
                 { id: 'system', label: 'ภาคเรียน/ระบบ' },

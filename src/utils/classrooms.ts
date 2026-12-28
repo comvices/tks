@@ -7,12 +7,12 @@ export function parseClassroomName(raw: string): {
 } {
   const cleaned = raw.trim().replace(/\s+/g, ' ');
   if (!cleaned) {
-    return { gradeLevel: 'ป.1', roomNumber: '1', displayName: 'ป.1/1' };
+    return { gradeLevel: 'ม.1', roomNumber: '1', displayName: 'ม.1/1' };
   }
 
   if (cleaned.includes('/')) {
     const [g, ...rest] = cleaned.split('/');
-    const gradeLevel = g.trim() || 'ป.1';
+    const gradeLevel = g.trim() || 'ม.1';
     const roomNumber = rest.join('/').trim() || '1';
     return {
       gradeLevel,

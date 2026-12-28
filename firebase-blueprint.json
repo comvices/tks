@@ -883,6 +883,7 @@
             "semester_archive",
             "classroom_promote",
             "classroom_manage",
+            "student_manage",
             "role_change",
             "seed_cleanup",
             "db_maintenance",

@@ -70,24 +70,15 @@ export const INITIAL_ADMIN_EMAIL = `${INITIAL_ADMIN_USERNAME}@${USERNAME_AUTH_DO
 export const USERNAME_PATTERN = /^[a-z0-9._-]{3,32}$/;
 
 export const CLASSROOMS = [
-  'ป.4/1',
-  'ป.5/1',
-  'ป.6/1',
   'ม.1/1',
   'ม.2/1',
   'ม.3/1',
+  'ม.4/1',
+  'ม.5/1',
+  'ม.6/1',
 ] as const;
 
 export const STANDARD_GRADE_LEVELS = [
-  'อ.1',
-  'อ.2',
-  'อ.3',
-  'ป.1',
-  'ป.2',
-  'ป.3',
-  'ป.4',
-  'ป.5',
-  'ป.6',
   'ม.1',
   'ม.2',
   'ม.3',
@@ -273,6 +264,7 @@ export type AuditActionType =
   | 'semester_archive'
   | 'classroom_promote'
   | 'classroom_manage'
+  | 'student_manage'
   | 'role_change'
   | 'seed_cleanup'
   | 'db_maintenance'

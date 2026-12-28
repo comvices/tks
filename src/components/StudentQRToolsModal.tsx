@@ -464,7 +464,7 @@ export function GateQRScannerModal({
                     autoFocus
                     value={codeInput}
                     onChange={(e) => setCodeInput(e.target.value)}
-                    placeholder="เช่น 67401 หรือ STU:67401"
+                    placeholder="เช่น 67101 หรือ STU:67101"
                     className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F3D5E]"
                   />
                 </div>

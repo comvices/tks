@@ -552,7 +552,7 @@ service cloud.firestore {
         data.schoolId == 'dhammakhosit' &&
         data.actionType in [
           'attendance_edit', 'class_attendance_edit', 'academic_setup', 'holiday_toggle',
-          'semester_change', 'semester_archive', 'classroom_promote', 'classroom_manage', 'role_change',
+          'semester_change', 'semester_archive', 'classroom_promote', 'classroom_manage', 'student_manage', 'role_change',
           'seed_cleanup', 'db_maintenance', 'settings_update', 'behavior_indicator',
           'behavior_record', 'data_export', 'system_backup', 'pdpa_consent', 'security_session'
         ] &&
@@ -939,7 +939,7 @@ service cloud.firestore {
           (isStudentAffairs() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'classroom', 'numberInRoom', 'parentName', 'active', 'updatedAt'])) ||
           (canManageRoom(existing().classroom) && canManageRoom(incoming().classroom) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'classroom', 'numberInRoom', 'parentName', 'active', 'updatedAt']))
         );
-      allow delete: if isValidId(studentId) && isAdmin();
+      allow delete: if isValidId(studentId) && (isAdmin() || isStudentAffairs());
 
       match /private/{docId} {
         allow get: if isValidId(studentId) && isValidId(docId) &&
@@ -974,7 +974,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['parentPhone', 'parentLineId', 'updatedAt']);
-        allow delete: if isValidId(studentId) && isValidId(docId) && isAdmin();
+        allow delete: if isValidId(studentId) && isValidId(docId) && (isAdmin() || isStudentAffairs());
       }
     }
 
@@ -1376,7 +1376,7 @@ service cloud.firestore {
           'parentSignerName', 'consentMethod', 'consentDateKey', 'note',
           'recordedByUid', 'recordedByName', 'updatedAt'
         ]);
-      allow delete: if isValidId(studentId) && isAdmin();
+      allow delete: if isValidId(studentId) && (isAdmin() || isStudentAffairs());
     }
   }
 }

@@ -31,6 +31,7 @@ import {
   STANDARD_GRADE_LEVELS,
   Student,
   StudentPrivateContact,
+  UserRole,
 } from '../types/attendance';
 import {
   mergeDynamicClassrooms,
@@ -60,9 +61,11 @@ interface StudentsManageViewProps {
     parentPhone: string;
     parentLineId: string;
   }) => Promise<void>;
+  actorRole?: UserRole;
   onUpdateStudent: (
     studentId: string,
     updates: {
+      studentCode?: string;
       fullName: string;
       classroom: string;
       numberInRoom: number;
@@ -70,8 +73,25 @@ interface StudentsManageViewProps {
       active: boolean;
       parentPhone?: string;
       parentLineId?: string;
-    }
+    },
+    meta?: { previousCode?: string; previousName?: string }
   ) => Promise<void>;
+  onDeleteStudent?: (params: {
+    student: Student;
+    deleteHistory?: boolean;
+  }) => Promise<{
+    deletedStudentsCount: number;
+    deletedHistoryCount: number;
+    updatedSlotsCount: number;
+  }>;
+  onBulkDeleteStudents?: (params: {
+    students: Student[];
+    deleteHistory?: boolean;
+  }) => Promise<{
+    deletedStudentsCount: number;
+    deletedHistoryCount: number;
+    updatedSlotsCount: number;
+  }>;
   onFetchPrivateContact: (studentId: string) => Promise<StudentPrivateContact | null>;
   onUpsertClassroom: (params: {
     gradeLevel: string;
@@ -138,7 +158,10 @@ export function StudentsManageView({
   onBulkApproveRoomPdpa,
   onSelectStudent,
   onCreateStudent,
+  actorRole,
   onUpdateStudent,
+  onDeleteStudent,
+  onBulkDeleteStudents,
   onFetchPrivateContact,
   onUpsertClassroom,
   onToggleClassroom,
@@ -150,8 +173,10 @@ export function StudentsManageView({
   onImportExcelStudents,
 }: StudentsManageViewProps) {
   const [selectedRoom, setSelectedRoom] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'active' | 'inactive'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
-  const [activePanel, setActivePanel] = useState<'none' | 'student' | 'classrooms' | 'excel'>('none');
+  const [activePanel, setActivePanel] = useState<'none' | 'classrooms' | 'excel'>('none');
+  const [showStudentModal, setShowStudentModal] = useState(false);
   const [showQrCardsModal, setShowQrCardsModal] = useState(false);
   const [bulkPdpaSaving, setBulkPdpaSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -160,19 +185,32 @@ export function StudentsManageView({
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [studentCode, setStudentCode] = useState('');
   const [fullName, setFullName] = useState('');
-  const [gradeLevel, setGradeLevel] = useState<string>('ป.4');
+  const [gradeLevel, setGradeLevel] = useState<string>('ม.1');
   const [customGradeLevel, setCustomGradeLevel] = useState('');
   const [roomNumber, setRoomNumber] = useState<string>('1');
   const [numberInRoom, setNumberInRoom] = useState(1);
   const [parentName, setParentName] = useState('');
   const [parentPhone, setParentPhone] = useState('');
   const [parentLineId, setParentLineId] = useState('');
+  const [editStudentActive, setEditStudentActive] = useState(true);
+  const [loadingContact, setLoadingContact] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Multi-select & Delete Student State
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(() => new Set());
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; student: Student }
+    | { mode: 'bulk'; students: Student[] }
+    | null
+  >(null);
+  const [deleteHistory, setDeleteHistory] = useState(false);
+  const [deletingStudents, setDeletingStudents] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   // Grade & Classroom Manager State
   const [mgrMode, setMgrMode] = useState<'single' | 'grade'>('single');
-  const [mgrGrade, setMgrGrade] = useState<string>('ป.4');
+  const [mgrGrade, setMgrGrade] = useState<string>('ม.1');
   const [mgrCustomGrade, setMgrCustomGrade] = useState('');
   const [mgrRoom, setMgrRoom] = useState<string>('2');
   const [mgrRoomsBatch, setMgrRoomsBatch] = useState<string>('1, 2');
@@ -182,7 +220,7 @@ export function StudentsManageView({
 
   // Edit Classroom Modal State
   const [editingClassroom, setEditingClassroom] = useState<ClassroomEntity | null>(null);
-  const [editClsGrade, setEditClsGrade] = useState<string>('ป.4');
+  const [editClsGrade, setEditClsGrade] = useState<string>('ม.1');
   const [editClsCustomGrade, setEditClsCustomGrade] = useState<string>('');
   const [editClsRoom, setEditClsRoom] = useState<string>('1');
   const [editClsActive, setEditClsActive] = useState<boolean>(true);
@@ -296,10 +334,26 @@ export function StudentsManageView({
   const activeSelectedRoom =
     selectedRoom === 'ALL' || dynamicClassrooms.includes(selectedRoom) ? selectedRoom : 'ALL';
 
+  const statusCounts = useMemo(() => {
+    const roomStudents =
+      activeSelectedRoom === 'ALL'
+        ? students
+        : students.filter((s) => s.classroom === activeSelectedRoom);
+    let activeCount = 0;
+    let inactiveCount = 0;
+    for (const s of roomStudents) {
+      if (s.active) activeCount += 1;
+      else inactiveCount += 1;
+    }
+    return { total: roomStudents.length, active: activeCount, inactive: inactiveCount };
+  }, [students, activeSelectedRoom]);
+
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const matched = students.filter((s) => {
       if (activeSelectedRoom !== 'ALL' && s.classroom !== activeSelectedRoom) return false;
+      if (statusFilter === 'active' && !s.active) return false;
+      if (statusFilter === 'inactive' && s.active) return false;
       if (
         q &&
         !s.fullName.toLowerCase().includes(q) &&
@@ -312,7 +366,48 @@ export function StudentsManageView({
       return true;
     });
     return sortStudentsByClassAndNumber(matched);
-  }, [students, activeSelectedRoom, searchTerm]);
+  }, [students, activeSelectedRoom, statusFilter, searchTerm]);
+
+  const validSelectedIds = useMemo(() => {
+    const existingSet = new Set(students.map((s) => s.id));
+    const next = new Set<string>();
+    for (const id of selectedStudentIds) {
+      if (existingSet.has(id)) next.add(id);
+    }
+    return next;
+  }, [students, selectedStudentIds]);
+
+  const selectedStudentsList = useMemo(
+    () => students.filter((s) => validSelectedIds.has(s.id)),
+    [students, validSelectedIds]
+  );
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((s) => validSelectedIds.has(s.id));
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const s of filtered) next.delete(s.id);
+      } else {
+        for (const s of filtered) next.add(s.id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectStudent = (studentId: string) => {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  };
+
+  const canDeleteStudents = Boolean(onDeleteStudent || onBulkDeleteStudents);
+  const canEditStudentCode = actorRole === 'admin';
 
   const effectiveStudentGrade =
     gradeLevel === '__custom__' ? customGradeLevel.trim() : gradeLevel.trim();
@@ -329,21 +424,19 @@ export function StudentsManageView({
     setEditingStudent(null);
     setStudentCode('');
     setFullName('');
-    setGradeLevel('ป.4');
+    setGradeLevel('ม.1');
     setCustomGradeLevel('');
     setRoomNumber('1');
     setNumberInRoom(1);
     setParentName('');
     setParentPhone('');
     setParentLineId('');
+    setEditStudentActive(true);
+    setLoadingContact(false);
     setFormError(null);
   };
 
   const openAddStudentPanel = () => {
-    if (activePanel === 'student' && !editingStudent) {
-      setActivePanel('none');
-      return;
-    }
     resetStudentForm();
     const targetInitialRoom =
       activeSelectedRoom !== 'ALL'
@@ -360,8 +453,11 @@ export function StudentsManageView({
         setCustomGradeLevel(parsed.gradeLevel);
       }
       setRoomNumber(parsed.roomNumber);
+      const roomStudents = students.filter((s) => s.classroom === targetInitialRoom);
+      const maxNum = roomStudents.reduce((m, s) => Math.max(m, s.numberInRoom || 0), 0);
+      setNumberInRoom(Math.min(200, maxNum + 1));
     }
-    setActivePanel('student');
+    setShowStudentModal(true);
   };
 
   const handleOpenEditStudent = async (stu: Student) => {
@@ -382,18 +478,40 @@ export function StudentsManageView({
     setParentName(stu.parentName);
     setParentPhone('');
     setParentLineId('');
-    setActivePanel('student');
+    setEditStudentActive(stu.active);
+    setShowStudentModal(true);
+    setLoadingContact(true);
 
-    const contact = await onFetchPrivateContact(stu.id);
-    if (contact) {
-      setParentPhone(contact.parentPhone || '');
-      setParentLineId(contact.parentLineId || '');
+    try {
+      const contact = await onFetchPrivateContact(stu.id);
+      if (contact) {
+        setParentPhone(contact.parentPhone || '');
+        setParentLineId(contact.parentLineId || '');
+      }
+    } catch {
+      // Keep fields blank if contact fetch fails so user can still edit basic fields
+    } finally {
+      setLoadingContact(false);
     }
   };
 
   const handleSubmitStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    const trimmedCode = studentCode.trim();
+    if (!editingStudent || canEditStudentCode) {
+      if (
+        trimmedCode.length < 2 ||
+        trimmedCode.length > BLUEPRINT_LIMITS.MAX_CODE ||
+        !BLUEPRINT_LIMITS.ID_PATTERN.test(trimmedCode)
+      ) {
+        setFormError(
+          'รหัสนักเรียนต้องมี 2–20 ตัวอักษร และเป็นตัวอักษรภาษาอังกฤษ ตัวเลข ขีดกลาง หรือขีดล่างเท่านั้น'
+        );
+        return;
+      }
+    }
 
     if (!effectiveStudentGrade) {
       setFormError('กรุณาระบุระดับชั้น');
@@ -415,40 +533,187 @@ export function StudentsManageView({
     setSubmitting(true);
     try {
       if (editingStudent) {
-        await onUpdateStudent(editingStudent.id, {
-          fullName,
-          classroom: effectiveStudentClassroom,
-          numberInRoom,
-          parentName,
-          active: editingStudent.active,
-          parentPhone,
-          parentLineId,
-        });
+        await onUpdateStudent(
+          editingStudent.id,
+          {
+            ...(canEditStudentCode ? { studentCode: trimmedCode } : {}),
+            fullName: fullName.trim(),
+            classroom: effectiveStudentClassroom,
+            numberInRoom,
+            parentName: parentName.trim(),
+            active: editStudentActive,
+            parentPhone: parentPhone.trim(),
+            parentLineId: parentLineId.trim(),
+          },
+          { previousCode: editingStudent.studentCode, previousName: editingStudent.fullName }
+        );
         setBanner({
           type: 'success',
-          text: `อัปเดตข้อมูล ${fullName} (${effectiveStudentClassroom}) เรียบร้อยแล้ว`,
+          text: `อัปเดตข้อมูล ${fullName.trim()} (${effectiveStudentClassroom}) เรียบร้อยแล้ว`,
         });
       } else {
         await onCreateStudent({
-          studentCode,
-          fullName,
+          studentCode: trimmedCode,
+          fullName: fullName.trim(),
           classroom: effectiveStudentClassroom,
           numberInRoom,
-          parentName,
-          parentPhone,
-          parentLineId,
+          parentName: parentName.trim(),
+          parentPhone: parentPhone.trim(),
+          parentLineId: parentLineId.trim(),
         });
         setBanner({
           type: 'success',
-          text: `เพิ่มนักเรียน ${fullName} เข้าห้อง ${effectiveStudentClassroom} เรียบร้อยแล้ว`,
+          text: `เพิ่มนักเรียน ${fullName.trim()} (รหัส ${trimmedCode}) เข้าห้อง ${effectiveStudentClassroom} เรียบร้อยแล้ว`,
         });
       }
       resetStudentForm();
-      setActivePanel('none');
+      setShowStudentModal(false);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'ไม่สามารถบันทึกข้อมูลนักเรียนได้');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleToggleStudentActive = async (stu: Student) => {
+    setBanner(null);
+    try {
+      await onUpdateStudent(
+        stu.id,
+        {
+          fullName: stu.fullName,
+          classroom: stu.classroom,
+          numberInRoom: stu.numberInRoom,
+          parentName: stu.parentName,
+          active: !stu.active,
+        },
+        { previousCode: stu.studentCode, previousName: stu.fullName }
+      );
+      setBanner({
+        type: 'success',
+        text: stu.active
+          ? `พักสถานะนักเรียน ${stu.fullName} เรียบร้อยแล้ว (ประวัติเดิมยังคงอยู่)`
+          : `เปิดใช้งานนักเรียน ${stu.fullName} กลับมาเรียนตามปกติแล้ว`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนสถานะนักเรียนได้',
+      });
+    }
+  };
+
+  const openSingleDeleteModal = (stu: Student) => {
+    setDeleteError(null);
+    setDeleteHistory(false);
+    setDeleteTarget({ mode: 'single', student: stu });
+  };
+
+  const openBulkDeleteModal = () => {
+    if (selectedStudentsList.length === 0) return;
+    setDeleteError(null);
+    setDeleteHistory(false);
+    setDeleteTarget({ mode: 'bulk', students: selectedStudentsList });
+  };
+
+  const handleConfirmDeleteStudents = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    setDeletingStudents(true);
+    try {
+      if (deleteTarget.mode === 'single') {
+        const stu = deleteTarget.student;
+        let result = { deletedStudentsCount: 1, deletedHistoryCount: 0, updatedSlotsCount: 0 };
+        if (onDeleteStudent) {
+          result = await onDeleteStudent({ student: stu, deleteHistory });
+        } else if (onBulkDeleteStudents) {
+          result = await onBulkDeleteStudents({ students: [stu], deleteHistory });
+        } else {
+          throw new Error('ระบบยังไม่รองรับการลบนักเรียน');
+        }
+        setSelectedStudentIds((prev) => {
+          const next = new Set(prev);
+          next.delete(stu.id);
+          return next;
+        });
+        setBanner({
+          type: 'success',
+          text: `ลบนักเรียน ${stu.fullName} (รหัส ${stu.studentCode}) เรียบร้อยแล้ว${
+            deleteHistory && result.deletedHistoryCount > 0
+              ? ` พร้อมลบประวัติที่เกี่ยวข้อง ${result.deletedHistoryCount} รายการ`
+              : ''
+          }`,
+        });
+      } else {
+        const list = deleteTarget.students;
+        let result = { deletedStudentsCount: list.length, deletedHistoryCount: 0, updatedSlotsCount: 0 };
+        if (onBulkDeleteStudents) {
+          result = await onBulkDeleteStudents({ students: list, deleteHistory });
+        } else if (onDeleteStudent) {
+          for (const stu of list) {
+            const res = await onDeleteStudent({ student: stu, deleteHistory });
+            result.deletedHistoryCount += res.deletedHistoryCount;
+          }
+        } else {
+          throw new Error('ระบบยังไม่รองรับการลบนักเรียนแบบกลุ่ม');
+        }
+        setSelectedStudentIds((prev) => {
+          const next = new Set(prev);
+          for (const s of list) next.delete(s.id);
+          return next;
+        });
+        setBanner({
+          type: 'success',
+          text: `ลบนักเรียนที่เลือกจำนวน ${result.deletedStudentsCount} คนเรียบร้อยแล้ว${
+            deleteHistory && result.deletedHistoryCount > 0
+              ? ` พร้อมลบประวัติที่เกี่ยวข้อง ${result.deletedHistoryCount} รายการ`
+              : ''
+          }`,
+        });
+      }
+      setDeleteTarget(null);
+      setDeleteHistory(false);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'ไม่สามารถลบข้อมูลนักเรียนได้');
+    } finally {
+      setDeletingStudents(false);
+    }
+  };
+
+  const handleSuspendInsteadOfDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    setDeletingStudents(true);
+    try {
+      const targets =
+        deleteTarget.mode === 'single' ? [deleteTarget.student] : deleteTarget.students;
+      let count = 0;
+      for (const stu of targets) {
+        if (!stu.active) continue;
+        await onUpdateStudent(
+          stu.id,
+          {
+            fullName: stu.fullName,
+            classroom: stu.classroom,
+            numberInRoom: stu.numberInRoom,
+            parentName: stu.parentName,
+            active: false,
+          },
+          { previousCode: stu.studentCode, previousName: stu.fullName }
+        );
+        count += 1;
+      }
+      setDeleteTarget(null);
+      setSelectedStudentIds(new Set());
+      setBanner({
+        type: 'success',
+        text: `เปลี่ยนสถานะเป็น "พักสถานะ" จำนวน ${count} คนเรียบร้อยแล้ว (ประวัติทั้งหมดยังคงอยู่)`,
+      });
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'ไม่สามารถพักสถานะนักเรียนได้');
+    } finally {
+      setDeletingStudents(false);
     }
   };
 
@@ -749,9 +1014,9 @@ export function StudentsManageView({
   const handleDownloadTemplate = () => {
     const sampleRows = [
       {
-        รหัสนักเรียน: '67407',
+        รหัสนักเรียน: '67107',
         'ชื่อ-นามสกุล': 'เด็กชายกิตติพงศ์ ใจดี',
-        ระดับชั้น: 'ป.4',
+        ระดับชั้น: 'ม.1',
         ห้อง: '1',
         เลขที่: 7,
         ชื่อผู้ปกครอง: 'นางสมหญิง ใจดี',
@@ -759,9 +1024,9 @@ export function StudentsManageView({
         'LINE ID ผู้ปกครอง': 'somying_jd',
       },
       {
-        รหัสนักเรียน: '67408',
+        รหัสนักเรียน: '67108',
         'ชื่อ-นามสกุล': 'เด็กหญิงปวีณา รักเรียน',
-        ระดับชั้น: 'ป.4',
+        ระดับชั้น: 'ม.1',
         ห้อง: '2',
         เลขที่: 1,
         ชื่อผู้ปกครอง: 'นายสมชาย รักเรียน',
@@ -1131,7 +1396,7 @@ export function StudentsManageView({
                 className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0F3D5E] hover:bg-[#0c314c] text-white text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
-                {activePanel === 'student' && !editingStudent ? 'ปิดแบบฟอร์ม' : 'เพิ่มนักเรียนใหม่'}
+                เพิ่มนักเรียนใหม่
               </button>
             </>
           )}
@@ -1491,7 +1756,7 @@ export function StudentsManageView({
                 นำเข้าข้อมูลนักเรียนด้วยไฟล์ Excel (.xlsx / .xls / .csv)
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                รองรับคอลัมน์ <span className="font-medium">รหัสนักเรียน, ชื่อ-นามสกุล, ระดับชั้น, ห้อง</span> (หรือคอลัมน์รวม <span className="font-medium">ห้องเรียน</span> เช่น ป.4/1), <span className="font-medium">เลขที่, ชื่อผู้ปกครอง, เบอร์โทรผู้ปกครอง, LINE ID</span> — ระบบจะสร้างระดับชั้น/ห้องเรียนใหม่ให้อัตโนมัติ
+                รองรับคอลัมน์ <span className="font-medium">รหัสนักเรียน, ชื่อ-นามสกุล, ระดับชั้น, ห้อง</span> (หรือคอลัมน์รวม <span className="font-medium">ห้องเรียน</span> เช่น ม.1/1), <span className="font-medium">เลขที่, ชื่อผู้ปกครอง, เบอร์โทรผู้ปกครอง, LINE ID</span> — ระบบจะสร้างระดับชั้น/ห้องเรียนใหม่ให้อัตโนมัติ
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1644,290 +1909,41 @@ export function StudentsManageView({
         </div>
       )}
 
-      {/* Panel 3: Add / Edit Student Form */}
-      {activePanel === 'student' && (
-        <form
-          onSubmit={handleSubmitStudent}
-          className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                {editingStudent
-                  ? `แก้ไขข้อมูลนักเรียน: ${editingStudent.fullName}`
-                  : 'เพิ่มรายชื่อนักเรียนใหม่'}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                ระบุระดับชั้นและห้องแยกกันได้อิสระ (ห้องที่เลือก: <span className="font-semibold text-[#0F3D5E]">{effectiveStudentClassroom || '-'}</span>)
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                resetStudentForm();
-                setActivePanel('none');
-              }}
-              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
-              aria-label="ปิดแบบฟอร์มนักเรียน"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {formError && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              {formError}
-            </div>
-          )}
-
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                รหัสนักเรียน (เช่น 67107)
-              </label>
-              <input
-                required
-                disabled={Boolean(editingStudent)}
-                value={studentCode}
-                maxLength={BLUEPRINT_LIMITS.MAX_CODE}
-                onChange={(e) => setStudentCode(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 disabled:bg-slate-100 disabled:text-slate-500 text-sm font-mono"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                ชื่อ - นามสกุลนักเรียน
-              </label>
-              <input
-                required
-                value={fullName}
-                maxLength={BLUEPRINT_LIMITS.MAX_NAME}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">เลขที่</label>
-              <input
-                type="number"
-                required
-                min={1}
-                max={200}
-                value={numberInRoom}
-                onChange={(e) => setNumberInRoom(Number(e.target.value))}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono"
-              />
-            </div>
-
-            {scopedClassrooms && scopedClassrooms.length > 0 ? (
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  ห้องเรียนที่ปรึกษา
-                </label>
-                <select
-                  value={effectiveStudentClassroom}
-                  onChange={(e) => {
-                    const parsed = parseClassroomName(e.target.value);
-                    if (allGradeOptions.includes(parsed.gradeLevel)) {
-                      setGradeLevel(parsed.gradeLevel);
-                      setCustomGradeLevel('');
-                    } else {
-                      setGradeLevel('__custom__');
-                      setCustomGradeLevel(parsed.gradeLevel);
-                    }
-                    setRoomNumber(parsed.roomNumber);
-                  }}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                >
-                  {scopedClassrooms.map((room) => (
-                    <option key={room} value={room}>
-                      ห้อง {room}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">ระดับชั้น</label>
-                  <select
-                    value={gradeLevel}
-                    onChange={(e) => setGradeLevel(e.target.value)}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                  >
-                    {allGradeOptions.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                    <option value="__custom__">กำหนดระดับชั้นเอง...</option>
-                  </select>
-                </div>
-
-                {gradeLevel === '__custom__' && (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      ระบุระดับชั้น
-                    </label>
-                    <input
-                      required
-                      value={customGradeLevel}
-                      maxLength={BLUEPRINT_LIMITS.MAX_GRADE_LEVEL}
-                      onChange={(e) => setCustomGradeLevel(e.target.value)}
-                      placeholder="เช่น ปวช.1"
-                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ห้อง (เช่น 1, 2)
-                  </label>
-                  <input
-                    required
-                    list="existing-room-numbers"
-                    value={roomNumber}
-                    maxLength={BLUEPRINT_LIMITS.MAX_ROOM_NUMBER}
-                    onChange={(e) => setRoomNumber(e.target.value)}
-                    placeholder="1"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                  <datalist id="existing-room-numbers">
-                    {Array.from(
-                      new Set(
-                        classroomEntities
-                          .filter((c) => c.gradeLevel === effectiveStudentGrade)
-                          .map((c) => c.roomNumber)
-                      )
-                    ).map((rm) => (
-                      <option key={rm} value={rm} />
-                    ))}
-                  </datalist>
-                </div>
-              </>
-            )}
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">ชื่อผู้ปกครอง</label>
-              <input
-                required
-                value={parentName}
-                maxLength={BLUEPRINT_LIMITS.MAX_NAME}
-                onChange={(e) => setParentName(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                เบอร์โทรผู้ปกครอง
-              </label>
-              <input
-                value={parentPhone}
-                maxLength={BLUEPRINT_LIMITS.MAX_PHONE}
-                onChange={(e) => setParentPhone(e.target.value)}
-                placeholder="08x-xxx-xxxx"
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                LINE ID ผู้ปกครอง
-              </label>
-              <input
-                value={parentLineId}
-                maxLength={BLUEPRINT_LIMITS.MAX_LINE_ID}
-                onChange={(e) => setParentLineId(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-
-            <div className="flex items-end">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {submitting
-                  ? 'กำลังบันทึก...'
-                  : editingStudent
-                    ? 'บันทึกการแก้ไข'
-                    : 'บันทึกนักเรียน'}
-              </button>
-            </div>
-          </div>
-        </form>
-      )}
+      {/* Panel 3 removed: Add / Edit Student is now rendered as a centered modal below */}
 
       {/* Filter Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
-          <button
-            type="button"
-            onClick={() => setSelectedRoom('ALL')}
-            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
-              activeSelectedRoom === 'ALL' ? 'bg-[#0F3D5E] text-white' : 'bg-slate-100 text-slate-700'
-            }`}
-          >
-            ทุกห้อง ({students.length})
-          </button>
-          {dynamicClassrooms.map((room) => {
-            const count = studentCountByRoom.get(room) || 0;
-            return (
-              <button
-                key={room}
-                type="button"
-                onClick={() => setSelectedRoom(room)}
-                className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
-                  activeSelectedRoom === room
-                    ? 'bg-[#0F3D5E] text-white'
-                    : 'bg-slate-100 text-slate-700'
-                }`}
-              >
-                {room} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
-          {activeSelectedRoom !== 'ALL' && canManagePdpa && onBulkApproveRoomPdpa && filtered.length > 0 && (
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
             <button
               type="button"
-              disabled={bulkPdpaSaving}
-              onClick={async () => {
-                setBulkPdpaSaving(true);
-                setBanner(null);
-                try {
-                  const roomStudents = students.filter(
-                    (s) => s.active && s.classroom === activeSelectedRoom
-                  );
-                  await onBulkApproveRoomPdpa(activeSelectedRoom, roomStudents);
-                  setBanner({
-                    type: 'success',
-                    text: `บันทึกความยินยอม PDPA ทั้งห้อง ${activeSelectedRoom} (${roomStudents.length} คน) เรียบร้อยแล้ว`,
-                  });
-                } catch (err) {
-                  setBanner({
-                    type: 'error',
-                    text: err instanceof Error ? err.message : 'ไม่สามารถบันทึก PDPA แบบกลุ่มได้',
-                  });
-                } finally {
-                  setBulkPdpaSaving(false);
-                }
-              }}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() => setSelectedRoom('ALL')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
+                activeSelectedRoom === 'ALL' ? 'bg-[#0F3D5E] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+              }`}
             >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>{bulkPdpaSaving ? 'กำลังบันทึก...' : `อนุมัติ PDPA ทั้งห้อง ${activeSelectedRoom}`}</span>
+              ทุกห้อง ({students.length})
             </button>
-          )}
-          <div className="relative flex-1 lg:w-64 shrink-0">
+            {dynamicClassrooms.map((room) => {
+              const count = studentCountByRoom.get(room) || 0;
+              return (
+                <button
+                  key={room}
+                  type="button"
+                  onClick={() => setSelectedRoom(room)}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    activeSelectedRoom === room
+                      ? 'bg-[#0F3D5E] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                  }`}
+                >
+                  {room} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full lg:w-64 shrink-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
@@ -1938,7 +1954,103 @@ export function StudentsManageView({
             />
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-slate-500 mr-1">สถานะ:</span>
+            {(
+              [
+                { id: 'ALL', label: `ทั้งหมด (${statusCounts.total})` },
+                { id: 'active', label: `กำลังศึกษา (${statusCounts.active})` },
+                { id: 'inactive', label: `พักสถานะ (${statusCounts.inactive})` },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setStatusFilter(opt.id)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  statusFilter === opt.id
+                    ? opt.id === 'active'
+                      ? 'border-emerald-700 bg-emerald-700 text-white'
+                      : opt.id === 'inactive'
+                        ? 'border-slate-700 bg-slate-700 text-white'
+                        : 'border-[#0F3D5E] bg-[#0F3D5E] text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {activeSelectedRoom !== 'ALL' && canManagePdpa && onBulkApproveRoomPdpa && filtered.length > 0 && (
+              <button
+                type="button"
+                disabled={bulkPdpaSaving}
+                onClick={async () => {
+                  setBulkPdpaSaving(true);
+                  setBanner(null);
+                  try {
+                    const roomStudents = students.filter(
+                      (s) => s.active && s.classroom === activeSelectedRoom
+                    );
+                    await onBulkApproveRoomPdpa(activeSelectedRoom, roomStudents);
+                    setBanner({
+                      type: 'success',
+                      text: `บันทึกความยินยอม PDPA ทั้งห้อง ${activeSelectedRoom} (${roomStudents.length} คน) เรียบร้อยแล้ว`,
+                    });
+                  } catch (err) {
+                    setBanner({
+                      type: 'error',
+                      text: err instanceof Error ? err.message : 'ไม่สามารถบันทึก PDPA แบบกลุ่มได้',
+                    });
+                  } finally {
+                    setBulkPdpaSaving(false);
+                  }
+                }}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>{bulkPdpaSaving ? 'กำลังบันทึก...' : `อนุมัติ PDPA ทั้งห้อง ${activeSelectedRoom}`}</span>
+              </button>
+            )}
+            <span className="text-xs text-slate-500">
+              แสดง {filtered.length} คน
+            </span>
+          </div>
+        </div>
       </div>
+
+      {/* Bulk Selection Bar */}
+      {canDeleteStudents && validSelectedIds.size > 0 && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm text-red-900">
+            <CheckCircle2 className="w-4 h-4 text-red-700 shrink-0" />
+            <span>
+              เลือกนักเรียนแล้ว <strong>{validSelectedIds.size} คน</strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedStudentIds(new Set())}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-100/50 text-xs font-medium text-slate-700 cursor-pointer"
+            >
+              ยกเลิกการเลือก
+            </button>
+            <button
+              type="button"
+              onClick={openBulkDeleteModal}
+              className="min-h-[36px] px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              ลบนักเรียนที่เลือก ({validSelectedIds.size} คน)
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Students Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -1946,7 +2058,19 @@ export function StudentsManageView({
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-600 border-b border-slate-200">
               <tr>
-                <th className="text-left font-medium px-5 py-3">รหัส</th>
+                {canDeleteStudents && (
+                  <th className="px-4 py-3 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      disabled={filtered.length === 0}
+                      aria-label="เลือกนักเรียนทั้งหมดที่แสดง"
+                      className="w-4 h-4 rounded border-slate-300 text-[#0F3D5E] cursor-pointer"
+                    />
+                  </th>
+                )}
+                <th className="text-left font-medium px-4 py-3">รหัส</th>
                 <th className="text-left font-medium px-3 py-3">ชื่อ - นามสกุล</th>
                 <th className="text-left font-medium px-3 py-3">ระดับชั้น / ห้อง</th>
                 <th className="text-right font-medium px-3 py-3">เลขที่</th>
@@ -1959,16 +2083,34 @@ export function StudentsManageView({
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-sm text-slate-500">
+                  <td
+                    colSpan={canDeleteStudents ? 9 : 8}
+                    className="px-5 py-10 text-center text-sm text-slate-500"
+                  >
                     ไม่พบรายชื่อนักเรียนในห้องเรียนหรือเงื่อนไขที่เลือก
                   </td>
                 </tr>
               ) : (
                 filtered.map((stu) => {
                   const parsed = parseClassroomName(stu.classroom);
+                  const isSelected = validSelectedIds.has(stu.id);
                   return (
-                    <tr key={stu.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3 font-mono tabular-nums text-slate-600">
+                    <tr
+                      key={stu.id}
+                      className={isSelected ? 'bg-red-50/40 hover:bg-red-50/70' : 'hover:bg-slate-50/70'}
+                    >
+                      {canDeleteStudents && (
+                        <td className="px-4 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectStudent(stu.id)}
+                            aria-label={`เลือกนักเรียน ${stu.fullName}`}
+                            className="w-4 h-4 rounded border-slate-300 text-[#0F3D5E] cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      <td className="px-4 py-3 font-mono tabular-nums text-slate-600">
                         {stu.studentCode}
                       </td>
                       <td className="px-3 py-3 font-medium text-slate-900">{stu.fullName}</td>
@@ -1982,7 +2124,7 @@ export function StudentsManageView({
                         {stu.numberInRoom}
                       </td>
                       <td className="px-3 py-3 text-slate-700">{stu.parentName}</td>
-                      <td className="px-3 py-3">
+                      <td className="px-3 py-3 whitespace-nowrap">
                         <span
                           className={`text-xs font-medium ${
                             stu.active ? 'text-emerald-700' : 'text-slate-400'
@@ -2062,19 +2204,21 @@ export function StudentsManageView({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            onUpdateStudent(stu.id, {
-                              fullName: stu.fullName,
-                              classroom: stu.classroom,
-                              numberInRoom: stu.numberInRoom,
-                              parentName: stu.parentName,
-                              active: !stu.active,
-                            })
-                          }
+                          onClick={() => handleToggleStudentActive(stu)}
                           className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
                         >
                           {stu.active ? 'ระงับ' : 'เปิดใช้'}
                         </button>
+                        {canDeleteStudents && (
+                          <button
+                            type="button"
+                            onClick={() => openSingleDeleteModal(stu)}
+                            className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            ลบ
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -2410,7 +2554,7 @@ export function StudentsManageView({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                ชื่อระดับชั้นใหม่ (เช่น ป.4, ม.1 พิเศษ, ปวช.1)
+                ชื่อระดับชั้นใหม่ (เช่น ม.1, ม.1 พิเศษ, ม.4 วิทย์-คณิต)
               </label>
               <input
                 required
@@ -2566,6 +2710,400 @@ export function StudentsManageView({
                 className="min-h-[40px] px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
               >
                 {deleteGradeSaving ? 'กำลังลบ...' : 'ยืนยันลบระดับชั้น'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Add / Edit Student Modal */}
+      {showStudentModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSubmitStudent}
+            className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 space-y-5 shadow-xl my-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {editingStudent
+                    ? `แก้ไขข้อมูลนักเรียน: ${editingStudent.fullName}`
+                    : 'เพิ่มรายชื่อนักเรียนใหม่'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ระบุระดับชั้นและห้องเรียนได้อิสระ (ห้องที่เลือก:{' '}
+                  <span className="font-semibold text-[#0F3D5E]">
+                    {effectiveStudentClassroom || '-'}
+                  </span>
+                  )
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  resetStudentForm();
+                  setShowStudentModal(false);
+                }}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="ปิดแบบฟอร์มนักเรียน"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {formError}
+              </div>
+            )}
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  รหัสนักเรียน (เช่น 67107)
+                </label>
+                <input
+                  required
+                  disabled={Boolean(editingStudent && !canEditStudentCode)}
+                  value={studentCode}
+                  maxLength={BLUEPRINT_LIMITS.MAX_CODE}
+                  onChange={(e) => setStudentCode(e.target.value)}
+                  placeholder="A-Z, 0-9, -, _"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 disabled:bg-slate-100 disabled:text-slate-500 text-sm font-mono"
+                />
+                {editingStudent && !canEditStudentCode && (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    เฉพาะผู้ดูแลระบบเท่านั้นที่แก้ไขรหัสนักเรียนได้
+                  </p>
+                )}
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  ชื่อ - นามสกุลนักเรียน
+                </label>
+                <input
+                  required
+                  value={fullName}
+                  maxLength={BLUEPRINT_LIMITS.MAX_NAME}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="ด.ช./ด.ญ./นาย/นางสาว ..."
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              {scopedClassrooms && scopedClassrooms.length > 0 ? (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ห้องเรียนที่ปรึกษา
+                  </label>
+                  <select
+                    value={effectiveStudentClassroom}
+                    onChange={(e) => {
+                      const parsed = parseClassroomName(e.target.value);
+                      if (allGradeOptions.includes(parsed.gradeLevel)) {
+                        setGradeLevel(parsed.gradeLevel);
+                        setCustomGradeLevel('');
+                      } else {
+                        setGradeLevel('__custom__');
+                        setCustomGradeLevel(parsed.gradeLevel);
+                      }
+                      setRoomNumber(parsed.roomNumber);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  >
+                    {scopedClassrooms.map((room) => (
+                      <option key={room} value={room}>
+                        ห้อง {room}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">ระดับชั้น</label>
+                    <select
+                      value={gradeLevel}
+                      onChange={(e) => setGradeLevel(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    >
+                      {allGradeOptions.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                      <option value="__custom__">กำหนดระดับชั้นเอง...</option>
+                    </select>
+                  </div>
+
+                  {gradeLevel === '__custom__' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        ระบุระดับชั้น
+                      </label>
+                      <input
+                        required
+                        value={customGradeLevel}
+                        maxLength={BLUEPRINT_LIMITS.MAX_GRADE_LEVEL}
+                        onChange={(e) => setCustomGradeLevel(e.target.value)}
+                        placeholder="เช่น ปวช.1"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      ห้อง (เช่น 1, 2)
+                    </label>
+                    <input
+                      required
+                      list="modal-existing-room-numbers"
+                      value={roomNumber}
+                      maxLength={BLUEPRINT_LIMITS.MAX_ROOM_NUMBER}
+                      onChange={(e) => setRoomNumber(e.target.value)}
+                      placeholder="1"
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                    <datalist id="modal-existing-room-numbers">
+                      {Array.from(
+                        new Set(
+                          classroomEntities
+                            .filter((c) => c.gradeLevel === effectiveStudentGrade)
+                            .map((c) => c.roomNumber)
+                        )
+                      ).map((rm) => (
+                        <option key={rm} value={rm} />
+                      ))}
+                    </datalist>
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">เลขที่</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={200}
+                  value={numberInRoom}
+                  onChange={(e) => setNumberInRoom(Number(e.target.value))}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-800">ข้อมูลติดต่อผู้ปกครอง</p>
+                  {loadingContact && (
+                    <span className="text-[11px] text-slate-500">กำลังโหลดเบอร์ติดต่อ...</span>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">ชื่อผู้ปกครอง</label>
+                <input
+                  required
+                  value={parentName}
+                  maxLength={BLUEPRINT_LIMITS.MAX_NAME}
+                  onChange={(e) => setParentName(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  เบอร์โทรผู้ปกครอง
+                </label>
+                <input
+                  value={parentPhone}
+                  maxLength={BLUEPRINT_LIMITS.MAX_PHONE}
+                  onChange={(e) => setParentPhone(e.target.value)}
+                  placeholder="08x-xxx-xxxx"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  LINE ID ผู้ปกครอง
+                </label>
+                <input
+                  value={parentLineId}
+                  maxLength={BLUEPRINT_LIMITS.MAX_LINE_ID}
+                  onChange={(e) => setParentLineId(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono"
+                />
+              </div>
+
+              {editingStudent && (
+                <div className="sm:col-span-3 pt-1">
+                  <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editStudentActive}
+                      onChange={(e) => setEditStudentActive(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-emerald-700"
+                    />
+                    สถานะกำลังศึกษา (หากนำเครื่องหมายออก จะเปลี่ยนเป็นพักสถานะโดยยังเก็บประวัติเดิมไว้)
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  resetStudentForm();
+                  setShowStudentModal(false);
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {submitting
+                  ? 'กำลังบันทึก...'
+                  : editingStudent
+                    ? 'บันทึกการแก้ไข'
+                    : 'บันทึกนักเรียนใหม่'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Student(s) Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmDeleteStudents}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    {deleteTarget.mode === 'single'
+                      ? 'ยืนยันลบรายชื่อนักเรียน'
+                      : `ยืนยันลบนักเรียน ${deleteTarget.students.length} คน`}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    การลบจะนำรายชื่อ ข้อมูลติดต่อผู้ปกครอง และเอกสาร PDPA ออกจากระบบถาวร
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {deleteError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {deleteError}
+              </div>
+            )}
+
+            {deleteTarget.mode === 'single' ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm space-y-1">
+                <p className="font-semibold text-slate-900">{deleteTarget.student.fullName}</p>
+                <p className="text-xs text-slate-600">
+                  รหัส <span className="font-mono">{deleteTarget.student.studentCode}</span> · ห้อง{' '}
+                  {deleteTarget.student.classroom} · เลขที่ {deleteTarget.student.numberInRoom}
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 max-h-40 overflow-y-auto space-y-1">
+                {deleteTarget.students.slice(0, 12).map((stu) => (
+                  <p key={stu.id} className="text-xs text-slate-700">
+                    • <span className="font-mono">{stu.studentCode}</span> {stu.fullName} ({stu.classroom})
+                  </p>
+                ))}
+                {deleteTarget.students.length > 12 && (
+                  <p className="text-xs text-slate-500 pt-1">
+                    และอีก {deleteTarget.students.length - 12} คน...
+                  </p>
+                )}
+              </div>
+            )}
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deleteHistory}
+                onChange={(e) => setDeleteHistory(e.target.checked)}
+                className="w-4 h-4 mt-0.5 rounded border-amber-300 text-red-600"
+              />
+              <span>
+                {actorRole === 'admin'
+                  ? 'ลบประวัติเช็คชื่อหน้าเสาธง รายคาบ คะแนนพฤติกรรม และการแจ้งเตือนที่เกี่ยวข้องทั้งหมดด้วย'
+                  : 'ลบประวัติคะแนนพฤติกรรมที่เกี่ยวข้องด้วย (ประวัติเช็คชื่อเดิมจะถูกรักษาไว้เพื่อความถูกต้องทางวิชาการ)'}
+              </span>
+            </label>
+
+            {(() => {
+              const hasActive =
+                deleteTarget.mode === 'single'
+                  ? deleteTarget.student.active
+                  : deleteTarget.students.some((s) => s.active);
+              if (!hasActive) return null;
+              return (
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                  <span>ต้องการเก็บข้อมูลไว้โดยไม่ลบถาวรใช่หรือไม่?</span>
+                  <button
+                    type="button"
+                    disabled={deletingStudents}
+                    onClick={handleSuspendInsteadOfDelete}
+                    className="font-semibold text-[#0F3D5E] hover:underline shrink-0 cursor-pointer"
+                  >
+                    พักสถานะแทน
+                  </button>
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={deletingStudents}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {deletingStudents
+                  ? 'กำลังลบข้อมูล...'
+                  : deleteTarget.mode === 'single'
+                    ? 'ยืนยันลบนักเรียน'
+                    : `ยืนยันลบ ${deleteTarget.students.length} คน`}
               </button>
             </div>
           </form>

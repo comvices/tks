@@ -91,27 +91,6 @@ const SEED_ROSTER: Array<{
   parentPhone: string;
   parentLineId: string;
 }> = [
-  // ป.4/1
-  { id: 'stu_67401', studentCode: '67401', fullName: 'เด็กชายปุณณวิชญ์ สุขสวัสดิ์', classroom: 'ป.4/1', numberInRoom: 1, parentName: 'นางสุภาพร สุขสวัสดิ์', parentPhone: '081-412-8801', parentLineId: 'supaporn_s' },
-  { id: 'stu_67402', studentCode: '67402', fullName: 'เด็กหญิงณัฐณิชา แก้วประดับ', classroom: 'ป.4/1', numberInRoom: 2, parentName: 'นายสมชาย แก้วประดับ', parentPhone: '089-731-4502', parentLineId: 'somchai_kp' },
-  { id: 'stu_67403', studentCode: '67403', fullName: 'เด็กชายธนกฤต จันทร์เพ็ญ', classroom: 'ป.4/1', numberInRoom: 3, parentName: 'นางวรรณา จันทร์เพ็ญ', parentPhone: '086-290-1123', parentLineId: 'wanna_cp' },
-  { id: 'stu_67404', studentCode: '67404', fullName: 'เด็กหญิงกัญญาวีร์ หนูทอง', classroom: 'ป.4/1', numberInRoom: 4, parentName: 'นายประเสริฐ หนูทอง', parentPhone: '084-518-3340', parentLineId: 'prasert_nt' },
-  { id: 'stu_67405', studentCode: '67405', fullName: 'เด็กชายศุภณัฐ รัตนมณี', classroom: 'ป.4/1', numberInRoom: 5, parentName: 'นางจินตนา รัตนมณี', parentPhone: '082-641-9905', parentLineId: 'jintana_rm' },
-  { id: 'stu_67406', studentCode: '67406', fullName: 'เด็กหญิงปภาวรินท์ ชูศรี', classroom: 'ป.4/1', numberInRoom: 6, parentName: 'นายวิรัตน์ ชูศรี', parentPhone: '087-392-1844', parentLineId: 'wirat_cs' },
-  // ป.5/1
-  { id: 'stu_67501', studentCode: '67501', fullName: 'เด็กชายกิตติกวิน ทองคำ', classroom: 'ป.5/1', numberInRoom: 1, parentName: 'นางมาลี ทองคำ', parentPhone: '081-893-2201', parentLineId: 'malee_tk' },
-  { id: 'stu_67502', studentCode: '67502', fullName: 'เด็กหญิงพิชญาภา อินทร์สุวรรณ', classroom: 'ป.5/1', numberInRoom: 2, parentName: 'นายอนันต์ อินทร์สุวรรณ', parentPhone: '089-402-7712', parentLineId: 'anan_is' },
-  { id: 'stu_67503', studentCode: '67503', fullName: 'เด็กชายณัฏฐพล ช่วยชู', classroom: 'ป.5/1', numberInRoom: 3, parentName: 'นางนงนุช ช่วยชู', parentPhone: '086-745-3910', parentLineId: 'nongnuch_cc' },
-  { id: 'stu_67504', studentCode: '67504', fullName: 'เด็กหญิงพรปวีณ์ แซ่ลิ่ม', classroom: 'ป.5/1', numberInRoom: 4, parentName: 'นายสมศักดิ์ แซ่ลิ่ม', parentPhone: '083-190-5561', parentLineId: 'somsak_sl' },
-  { id: 'stu_67505', studentCode: '67505', fullName: 'เด็กชายภูวดล มากมี', classroom: 'ป.5/1', numberInRoom: 5, parentName: 'นางสายใจ มากมี', parentPhone: '085-611-4429', parentLineId: 'saijai_mm' },
-  { id: 'stu_67506', studentCode: '67506', fullName: 'เด็กหญิงชนาภา บุญรอด', classroom: 'ป.5/1', numberInRoom: 6, parentName: 'นายสุรชัย บุญรอด', parentPhone: '088-334-9012', parentLineId: 'surachai_br' },
-  // ป.6/1
-  { id: 'stu_67601', studentCode: '67601', fullName: 'เด็กชายวรเมธ ศรีสงขลา', classroom: 'ป.6/1', numberInRoom: 1, parentName: 'นางอรุณี ศรีสงขลา', parentPhone: '081-958-1122', parentLineId: 'arunee_ssk' },
-  { id: 'stu_67602', studentCode: '67602', fullName: 'เด็กหญิงธัญชนก พลเดช', classroom: 'ป.6/1', numberInRoom: 2, parentName: 'นายวินัย พลเดช', parentPhone: '089-612-8834', parentLineId: 'winai_pd' },
-  { id: 'stu_67603', studentCode: '67603', fullName: 'เด็กชายพัชรพล ดำรงค์', classroom: 'ป.6/1', numberInRoom: 3, parentName: 'นางกัลยา ดำรงค์', parentPhone: '086-409-7123', parentLineId: 'kanlaya_dr' },
-  { id: 'stu_67604', studentCode: '67604', fullName: 'เด็กหญิงณิชาภัทร ขาวสะอาด', classroom: 'ป.6/1', numberInRoom: 4, parentName: 'นายสุเทพ ขาวสะอาด', parentPhone: '084-772-5091', parentLineId: 'suthep_ks' },
-  { id: 'stu_67605', studentCode: '67605', fullName: 'เด็กชายจิรายุ ปานแก้ว', classroom: 'ป.6/1', numberInRoom: 5, parentName: 'นางรัตนา ปานแก้ว', parentPhone: '082-135-6678', parentLineId: 'rattana_pk' },
-  { id: 'stu_67606', studentCode: '67606', fullName: 'เด็กหญิงสุพิชญา เพชรรัตน์', classroom: 'ป.6/1', numberInRoom: 6, parentName: 'นายนิคม เพชรรัตน์', parentPhone: '087-889-3210', parentLineId: 'nikom_pr' },
   // ม.1/1
   { id: 'stu_67101', studentCode: '67101', fullName: 'เด็กชายณัฐวัฒน์ นาหม่อม', classroom: 'ม.1/1', numberInRoom: 1, parentName: 'นางวันเพ็ญ นาหม่อม', parentPhone: '081-523-7741', parentLineId: 'wanpen_nm' },
   { id: 'stu_67102', studentCode: '67102', fullName: 'เด็กหญิงปิยธิดา สงวนนาม', classroom: 'ม.1/1', numberInRoom: 2, parentName: 'นายมนัส สงวนนาม', parentPhone: '089-310-6542', parentLineId: 'manat_sn' },
@@ -133,6 +112,27 @@ const SEED_ROSTER: Array<{
   { id: 'stu_67304', studentCode: '67304', fullName: 'นางสาวพิมพ์ชนก สังข์ทอง', classroom: 'ม.3/1', numberInRoom: 4, parentName: 'นายประสิทธิ์ สังข์ทอง', parentPhone: '084-650-9981', parentLineId: 'prasit_st' },
   { id: 'stu_67305', studentCode: '67305', fullName: 'นายอภิสิทธิ์ รักชาติ', classroom: 'ม.3/1', numberInRoom: 5, parentName: 'นางสมจิต รักชาติ', parentPhone: '082-914-3377', parentLineId: 'somjit_rc' },
   { id: 'stu_67306', studentCode: '67306', fullName: 'นางสาววริศรา พรหมมา', classroom: 'ม.3/1', numberInRoom: 6, parentName: 'นายธีระ พรหมมา', parentPhone: '087-521-7708', parentLineId: 'theera_pm' },
+  // ม.4/1
+  { id: 'stu_67401', studentCode: '67401', fullName: 'นายปุณณวิชญ์ สุขสวัสดิ์', classroom: 'ม.4/1', numberInRoom: 1, parentName: 'นางสุภาพร สุขสวัสดิ์', parentPhone: '081-412-8801', parentLineId: 'supaporn_s' },
+  { id: 'stu_67402', studentCode: '67402', fullName: 'นางสาวณัฐณิชา แก้วประดับ', classroom: 'ม.4/1', numberInRoom: 2, parentName: 'นายสมชาย แก้วประดับ', parentPhone: '089-731-4502', parentLineId: 'somchai_kp' },
+  { id: 'stu_67403', studentCode: '67403', fullName: 'นายธนกฤต จันทร์เพ็ญ', classroom: 'ม.4/1', numberInRoom: 3, parentName: 'นางวรรณา จันทร์เพ็ญ', parentPhone: '086-290-1123', parentLineId: 'wanna_cp' },
+  { id: 'stu_67404', studentCode: '67404', fullName: 'นางสาวกัญญาวีร์ หนูทอง', classroom: 'ม.4/1', numberInRoom: 4, parentName: 'นายประเสริฐ หนูทอง', parentPhone: '084-518-3340', parentLineId: 'prasert_nt' },
+  { id: 'stu_67405', studentCode: '67405', fullName: 'นายศุภณัฐ รัตนมณี', classroom: 'ม.4/1', numberInRoom: 5, parentName: 'นางจินตนา รัตนมณี', parentPhone: '082-641-9905', parentLineId: 'jintana_rm' },
+  { id: 'stu_67406', studentCode: '67406', fullName: 'นางสาวปภาวรินท์ ชูศรี', classroom: 'ม.4/1', numberInRoom: 6, parentName: 'นายวิรัตน์ ชูศรี', parentPhone: '087-392-1844', parentLineId: 'wirat_cs' },
+  // ม.5/1
+  { id: 'stu_67501', studentCode: '67501', fullName: 'นายกิตติกวิน ทองคำ', classroom: 'ม.5/1', numberInRoom: 1, parentName: 'นางมาลี ทองคำ', parentPhone: '081-893-2201', parentLineId: 'malee_tk' },
+  { id: 'stu_67502', studentCode: '67502', fullName: 'นางสาวพิชญาภา อินทร์สุวรรณ', classroom: 'ม.5/1', numberInRoom: 2, parentName: 'นายอนันต์ อินทร์สุวรรณ', parentPhone: '089-402-7712', parentLineId: 'anan_is' },
+  { id: 'stu_67503', studentCode: '67503', fullName: 'นายณัฏฐพล ช่วยชู', classroom: 'ม.5/1', numberInRoom: 3, parentName: 'นางนงนุช ช่วยชู', parentPhone: '086-745-3910', parentLineId: 'nongnuch_cc' },
+  { id: 'stu_67504', studentCode: '67504', fullName: 'นางสาวพรปวีณ์ แซ่ลิ่ม', classroom: 'ม.5/1', numberInRoom: 4, parentName: 'นายสมศักดิ์ แซ่ลิ่ม', parentPhone: '083-190-5561', parentLineId: 'somsak_sl' },
+  { id: 'stu_67505', studentCode: '67505', fullName: 'นายภูวดล มากมี', classroom: 'ม.5/1', numberInRoom: 5, parentName: 'นางสายใจ มากมี', parentPhone: '085-611-4429', parentLineId: 'saijai_mm' },
+  { id: 'stu_67506', studentCode: '67506', fullName: 'นางสาวชนาภา บุญรอด', classroom: 'ม.5/1', numberInRoom: 6, parentName: 'นายสุรชัย บุญรอด', parentPhone: '088-334-9012', parentLineId: 'surachai_br' },
+  // ม.6/1
+  { id: 'stu_67601', studentCode: '67601', fullName: 'นายวรเมธ ศรีสงขลา', classroom: 'ม.6/1', numberInRoom: 1, parentName: 'นางอรุณี ศรีสงขลา', parentPhone: '081-958-1122', parentLineId: 'arunee_ssk' },
+  { id: 'stu_67602', studentCode: '67602', fullName: 'นางสาวธัญชนก พลเดช', classroom: 'ม.6/1', numberInRoom: 2, parentName: 'นายวินัย พลเดช', parentPhone: '089-612-8834', parentLineId: 'winai_pd' },
+  { id: 'stu_67603', studentCode: '67603', fullName: 'นายพัชรพล ดำรงค์', classroom: 'ม.6/1', numberInRoom: 3, parentName: 'นางกัลยา ดำรงค์', parentPhone: '086-409-7123', parentLineId: 'kanlaya_dr' },
+  { id: 'stu_67604', studentCode: '67604', fullName: 'นางสาวณิชาภัทร ขาวสะอาด', classroom: 'ม.6/1', numberInRoom: 4, parentName: 'นายสุเทพ ขาวสะอาด', parentPhone: '084-772-5091', parentLineId: 'suthep_ks' },
+  { id: 'stu_67605', studentCode: '67605', fullName: 'นายจิรายุ ปานแก้ว', classroom: 'ม.6/1', numberInRoom: 5, parentName: 'นางรัตนา ปานแก้ว', parentPhone: '082-135-6678', parentLineId: 'rattana_pk' },
+  { id: 'stu_67606', studentCode: '67606', fullName: 'นางสาวสุพิชญา เพชรรัตน์', classroom: 'ม.6/1', numberInRoom: 6, parentName: 'นายนิคม เพชรรัตน์', parentPhone: '087-889-3210', parentLineId: 'nikom_pr' },
 ];
 
 function clampStr(val: string, max: number): string {
@@ -2016,6 +2016,8 @@ export async function deleteGradeLevelAndClassrooms(params: {
 
 export async function createStudentWithContact(params: {
   user: User;
+  actorName?: string;
+  actorRole?: UserRole;
   studentCode: string;
   fullName: string;
   classroom: string;
@@ -2047,6 +2049,18 @@ export async function createStudentWithContact(params: {
   try {
     const existing = await getDoc(stuRef);
     if (existing.exists()) {
+      throw new Error(`รหัสนักเรียน ${safeCode} มีอยู่ในระบบแล้ว`);
+    }
+
+    // Also verify no other student document uses the same studentCode
+    const codeDupSnap = await getDocs(
+      query(
+        collection(db, 'students'),
+        where('schoolId', '==', SCHOOL_ID),
+        where('studentCode', '==', safeCode)
+      )
+    );
+    if (!codeDupSnap.empty) {
       throw new Error(`รหัสนักเรียน ${safeCode} มีอยู่ในระบบแล้ว`);
     }
 
@@ -2087,6 +2101,17 @@ export async function createStudentWithContact(params: {
     });
 
     await batch.commit();
+
+    if (params.actorRole) {
+      await logAuditEvent({
+        actorUser: params.user,
+        actorName: params.actorName || params.user.displayName || 'เจ้าหน้าที่',
+        actorRole: params.actorRole,
+        actionType: 'student_manage',
+        summary: `เพิ่มนักเรียนใหม่ ${safeFullName} (รหัส ${safeCode}) เข้าห้อง ${safeClassroom}`,
+        targetLabel: `${safeCode} · ${safeClassroom}`,
+      });
+    }
   } catch (error) {
     if (error instanceof Error && error.message.includes('มีอยู่ในระบบแล้ว')) {
       throw error;
@@ -2098,6 +2123,7 @@ export async function createStudentWithContact(params: {
 export async function updateStudentInfo(
   studentId: string,
   updates: {
+    studentCode?: string;
     fullName: string;
     classroom: string;
     numberInRoom: number;
@@ -2106,7 +2132,8 @@ export async function updateStudentInfo(
     parentPhone?: string;
     parentLineId?: string;
   },
-  user?: User
+  user?: User,
+  actorMeta?: { actorName?: string; actorRole?: UserRole; previousCode?: string; previousName?: string }
 ): Promise<void> {
   const safeFullName = clampStr(updates.fullName, BLUEPRINT_LIMITS.MAX_NAME);
   const safeParentName = clampStr(updates.parentName, BLUEPRINT_LIMITS.MAX_NAME);
@@ -2117,8 +2144,36 @@ export async function updateStudentInfo(
   const parsedRoom = parseClassroomName(updates.classroom);
   const safeClassroom = clampStr(parsedRoom.displayName, BLUEPRINT_LIMITS.MAX_ROOM);
 
+  const canChangeCode =
+    actorMeta?.actorRole === 'admin' &&
+    updates.studentCode !== undefined &&
+    updates.studentCode.trim().length > 0 &&
+    updates.studentCode.trim() !== (actorMeta.previousCode || '').trim();
+
+  let safeNextCode: string | undefined;
+  if (canChangeCode) {
+    safeNextCode = clampStr(updates.studentCode!, BLUEPRINT_LIMITS.MAX_CODE);
+    if (!BLUEPRINT_LIMITS.ID_PATTERN.test(safeNextCode) || safeNextCode.length < 2) {
+      throw new Error('รหัสนักเรียนต้องมี 2–20 ตัวอักษร และเป็นตัวอักษรภาษาอังกฤษ ตัวเลข ขีดกลาง หรือขีดล่างเท่านั้น');
+    }
+  }
+
   const stuRef = doc(db, 'students', studentId);
   try {
+    if (safeNextCode) {
+      const dupSnap = await getDocs(
+        query(
+          collection(db, 'students'),
+          where('schoolId', '==', SCHOOL_ID),
+          where('studentCode', '==', safeNextCode)
+        )
+      );
+      const conflict = dupSnap.docs.some((d) => d.id !== studentId);
+      if (conflict) {
+        throw new Error(`รหัสนักเรียน ${safeNextCode} ซ้ำกับนักเรียนคนอื่นในระบบ`);
+      }
+    }
+
     if (user) {
       const clsId = makeClassroomDocId(parsedRoom.gradeLevel, parsedRoom.roomNumber);
       const clsSnap = await getDoc(doc(db, 'classrooms', clsId));
@@ -2132,14 +2187,19 @@ export async function updateStudentInfo(
       }
     }
 
-    await updateDoc(stuRef, {
+    const stuPayload: Record<string, unknown> = {
       fullName: safeFullName,
       classroom: safeClassroom,
       numberInRoom: Math.max(1, Math.min(200, Math.floor(updates.numberInRoom || 1))),
       parentName: safeParentName,
       active: updates.active,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (safeNextCode) {
+      stuPayload.studentCode = safeNextCode;
+    }
+
+    await updateDoc(stuRef, stuPayload);
 
     if (updates.parentPhone !== undefined || updates.parentLineId !== undefined) {
       const contactRef = doc(db, 'students', studentId, 'private', 'contact');
@@ -2161,9 +2221,179 @@ export async function updateStudentInfo(
         });
       }
     }
+
+    if (user && actorMeta?.actorRole) {
+      const codeNote = safeNextCode ? ` (เปลี่ยนรหัส ${actorMeta.previousCode || '-'} → ${safeNextCode})` : '';
+      const statusNote = updates.active ? 'กำลังศึกษา' : 'พักสถานะ';
+      await logAuditEvent({
+        actorUser: user,
+        actorName: actorMeta.actorName || user.displayName || 'เจ้าหน้าที่',
+        actorRole: actorMeta.actorRole,
+        actionType: 'student_manage',
+        summary: `แก้ไขข้อมูลนักเรียน ${safeFullName}${codeNote} · ห้อง ${safeClassroom} เลขที่ ${Math.max(1, Math.min(200, Math.floor(updates.numberInRoom || 1)))} · สถานะ ${statusNote}`,
+        targetLabel: `${safeNextCode || actorMeta.previousCode || studentId} · ${safeClassroom}`,
+      });
+    }
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('ซ้ำกับนักเรียนคนอื่น') || error.message.includes('รหัสนักเรียนต้องมี'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `students/${studentId}`);
   }
+}
+
+export async function bulkDeleteStudentsAndRelatedData(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  students: Student[];
+  deleteHistory?: boolean;
+}): Promise<{
+  deletedStudentsCount: number;
+  deletedHistoryCount: number;
+  updatedSlotsCount: number;
+}> {
+  const { user, actorName, actorRole, students: targetStudents, deleteHistory = false } = params;
+  if (targetStudents.length === 0) {
+    return { deletedStudentsCount: 0, deletedHistoryCount: 0, updatedSlotsCount: 0 };
+  }
+
+  const targetIds = new Set(targetStudents.map((s) => s.id));
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  let deletedHistoryCount = 0;
+  let updatedSlotsCount = 0;
+
+  try {
+    // Remove deleted student IDs from any elective timetable slots
+    const slotsSnap = await getDocs(
+      query(collection(db, 'timetableSlots'), where('schoolId', '==', SCHOOL_ID))
+    );
+    for (const slotDoc of slotsSnap.docs) {
+      const data = slotDoc.data();
+      const studentIds: string[] = Array.isArray(data.studentIds) ? data.studentIds : [];
+      const filteredIds = studentIds.filter((id) => !targetIds.has(id));
+      if (filteredIds.length !== studentIds.length) {
+        updatedSlotsCount += 1;
+        ops.push((batch) =>
+          batch.update(slotDoc.ref, {
+            studentIds: filteredIds,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    if (deleteHistory) {
+      // Both Admin & Student Affairs can delete behaviorRecords per firestore.rules
+      const behSnap = await getDocs(
+        query(collection(db, 'behaviorRecords'), where('schoolId', '==', SCHOOL_ID))
+      );
+      for (const docSnap of behSnap.docs) {
+        if (targetIds.has(String(docSnap.data().studentId || ''))) {
+          deletedHistoryCount += 1;
+          ops.push((batch) => batch.delete(docSnap.ref));
+        }
+      }
+
+      // Only Admin can delete attendanceRecords, classAttendanceRecords, and parentNotifications
+      if (actorRole === 'admin') {
+        const [attSnap, classAttSnap, notifSnap] = await Promise.all([
+          getDocs(query(collection(db, 'attendanceRecords'), where('schoolId', '==', SCHOOL_ID))),
+          getDocs(
+            query(collection(db, 'classAttendanceRecords'), where('schoolId', '==', SCHOOL_ID))
+          ),
+          getDocs(
+            query(collection(db, 'parentNotifications'), where('schoolId', '==', SCHOOL_ID))
+          ),
+        ]);
+
+        for (const docSnap of attSnap.docs) {
+          if (targetIds.has(String(docSnap.data().studentId || ''))) {
+            deletedHistoryCount += 1;
+            ops.push((batch) => batch.delete(docSnap.ref));
+          }
+        }
+        for (const docSnap of classAttSnap.docs) {
+          if (targetIds.has(String(docSnap.data().studentId || ''))) {
+            deletedHistoryCount += 1;
+            ops.push((batch) => batch.delete(docSnap.ref));
+          }
+        }
+        for (const docSnap of notifSnap.docs) {
+          if (targetIds.has(String(docSnap.data().studentId || ''))) {
+            deletedHistoryCount += 1;
+            ops.push((batch) => batch.delete(docSnap.ref));
+          }
+        }
+      }
+    }
+
+    // Delete private contact, PDPA consent, and main student document
+    for (const stu of targetStudents) {
+      const contactRef = doc(db, 'students', stu.id, 'private', 'contact');
+      const pdpaRef = doc(db, 'pdpaConsents', stu.id);
+      const stuRef = doc(db, 'students', stu.id);
+      ops.push((batch) => batch.delete(contactRef));
+      ops.push((batch) => batch.delete(pdpaRef));
+      ops.push((batch) => batch.delete(stuRef));
+    }
+
+    await commitBatchOps(ops);
+
+    const summary =
+      targetStudents.length === 1
+        ? `ลบนักเรียน ${targetStudents[0].fullName} (รหัส ${targetStudents[0].studentCode}) ห้อง ${targetStudents[0].classroom}${
+            deleteHistory ? ` พร้อมลบประวัติที่เกี่ยวข้อง ${deletedHistoryCount} รายการ` : ''
+          }`
+        : `ลบนักเรียนแบบกลุ่มจำนวน ${targetStudents.length} คน${
+            deleteHistory ? ` พร้อมลบประวัติที่เกี่ยวข้อง ${deletedHistoryCount} รายการ` : ''
+          }`;
+
+    const targetLabel =
+      targetStudents.length === 1
+        ? `${targetStudents[0].studentCode} · ${targetStudents[0].classroom}`
+        : `ลบกลุ่ม ${targetStudents.length} คน`;
+
+    await logAuditEvent({
+      actorUser: user,
+      actorName: actorName || user.displayName || 'เจ้าหน้าที่',
+      actorRole,
+      actionType: 'student_manage',
+      summary,
+      targetLabel,
+    });
+
+    return {
+      deletedStudentsCount: targetStudents.length,
+      deletedHistoryCount,
+      updatedSlotsCount,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'students');
+  }
+}
+
+export async function deleteStudentAndRelatedData(params: {
+  user: User;
+  actorName: string;
+  actorRole: UserRole;
+  student: Student;
+  deleteHistory?: boolean;
+}): Promise<{
+  deletedStudentsCount: number;
+  deletedHistoryCount: number;
+  updatedSlotsCount: number;
+}> {
+  return bulkDeleteStudentsAndRelatedData({
+    user: params.user,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    students: [params.student],
+    deleteHistory: params.deleteHistory,
+  });
 }
 
 export async function importStudentsFromExcel(params: {

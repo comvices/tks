@@ -642,6 +642,11 @@ export function ClassRollCallView({
     return map;
   }, [sessions, selectedDate]);
 
+  const pickerRow = useMemo(
+    () => effectiveRows.find((r) => r.student.id === pickerStudentId) || null,
+    [effectiveRows, pickerStudentId]
+  );
+
   if (loading) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
@@ -686,10 +691,6 @@ export function ClassRollCallView({
     ? sortedPeriods.find((p) => p.periodNumber === activeSlot.periodNumber)
     : undefined;
   const activeStepStudent = effectiveRows[stepIndex];
-  const pickerRow = useMemo(
-    () => effectiveRows.find((r) => r.student.id === pickerStudentId) || null,
-    [effectiveRows, pickerStudentId]
-  );
 
   return (
     <div className="space-y-4">

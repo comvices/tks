@@ -42,6 +42,7 @@ import {
   testFirestoreConnection,
 } from './firebase';
 import {
+  bulkDeleteStudentsAndRelatedData,
   bulkSaveRoomPdpaConsent,
   changeOwnPassword,
   changeStaffPasswordWithCurrent,
@@ -58,6 +59,7 @@ import {
   deleteClassroomAndCleanup,
   deleteGradeLevelAndClassrooms,
   deleteStaffUserAccount,
+  deleteStudentAndRelatedData,
   editClassroomAndCascade,
   ensureDefaultBehaviorIndicatorsIfEmpty,
   ensureDefaultClassroomsIfEmpty,
@@ -2473,11 +2475,46 @@ function AttendanceAppContent() {
                     });
                   })
                 }
+                actorRole={userProfile.role}
                 onCreateStudent={(data) =>
-                  withSavingIndicator(() => createStudentWithContact({ user, ...data }))
+                  withSavingIndicator(() =>
+                    createStudentWithContact({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...data,
+                    })
+                  )
                 }
-                onUpdateStudent={(studentId, updates) =>
-                  withSavingIndicator(() => updateStudentInfo(studentId, updates, user))
+                onUpdateStudent={(studentId, updates, meta) =>
+                  withSavingIndicator(() =>
+                    updateStudentInfo(studentId, updates, user, {
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      previousCode: meta?.previousCode,
+                      previousName: meta?.previousName,
+                    })
+                  )
+                }
+                onDeleteStudent={(params) =>
+                  withSavingIndicator(() =>
+                    deleteStudentAndRelatedData({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
+                }
+                onBulkDeleteStudents={(params) =>
+                  withSavingIndicator(() =>
+                    bulkDeleteStudentsAndRelatedData({
+                      user,
+                      actorName: userProfile.displayName,
+                      actorRole: userProfile.role,
+                      ...params,
+                    })
+                  )
                 }
                 onFetchPrivateContact={getStudentPrivateContact}
                 onUpsertClassroom={(params) =>

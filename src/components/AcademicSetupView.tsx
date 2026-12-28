@@ -270,7 +270,7 @@ export function AcademicSetupView({
       setEditingSlot({
         dayOfWeek,
         periodNumber,
-        classroom: activeSelectedRoom || classrooms[0] || 'ป.4/1',
+        classroom: activeSelectedRoom || classrooms[0] || 'ม.1/1',
         subjectId: initialSubjectId,
         teacherUid: matchedTeacher?.uid || '',
         teacherName: matchedTeacher?.name || '',
@@ -1050,7 +1050,7 @@ export function AcademicSetupView({
                     onChange={(e) =>
                       setEditingSlot((prev) => prev && { ...prev, roomNote: e.target.value })
                     }
-                    placeholder="เช่น ห้อง ป.5/1 หรือ ห้องคอมฯ"
+                    placeholder="เช่น ห้อง ม.1/1 หรือ ห้องคอมฯ"
                     className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sm"
                   />
                 </div>
